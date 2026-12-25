@@ -1,0 +1,13 @@
+packaged info: {"isPackaged":true,"backendState":"running","owned":true,"base":"http://127.0.0.1:18610","root":"E:\\muse2api-an\\desktop\\release\\win-unpacked\\resources\\backend","appVersion":"1.0.0"}
+health: {"status":"ok","time":1798124022}
+status HTTP 200 accounts 2 browser_running false
+media HTTP 200 count 0
+backend pill: 后端在线
+captured E:\muse2api-an\docs\design\screenshots\packaged-01-overview-1440.png
+packaged canvas: {"name":"灵感流水线","navLabel":"创作画布","oldNav":false,"nodes":["chat","prompt","image","video"],"edges":3,"zoom":"88%","libraryItems":["文本提示","图片素材","对话模型","图像生成","视频生成"],"labels":[],"bridge":"function","exportBridge":"function","hasExport":true,"hasUndo":true,"hasRedo":true,"undoDisabled":true,"library":{"x":228,"right":468,"y":102},"stage":{"x":468,"right":1440,"y":102},"runDisabled":false}
+packaged canvas bridge: media:data-url rejects non-media path -> {"ok":false,"error":"已拦截：只允许读取本机媒体库中的图片"}
+packaged canvas bridge: workflow:export rejects empty content before any dialog -> {"ok":false,"error":"没有可导出的工作流内容"}
+captured E:\muse2api-an\docs\design\screenshots\packaged-02-canvas-1440.png
+packaged canvas: docked library, v2 toolbar (undo/redo/import/export), four-node workflow and both new IPC bridges — PASS
+packaged renderer errors: none
+packaged backend stopped after exit: true

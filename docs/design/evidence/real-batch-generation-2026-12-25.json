@@ -1,0 +1,132 @@
+{
+ "submitted_at": "2026-12-25T11:57:31+08:00",
+ "request": {
+  "model": "muse-image-2.0",
+  "prompt": "极简产品摄影：两只并排的透明玻璃杯，清晨侧逆光，浅蓝纯色背景，干净构图，杯中各有半杯清水",
+  "size": "1:1",
+  "resolution": "2K",
+  "n": 2
+ },
+ "accepted": {
+  "http": 202,
+  "id": "task_1879777100d74dd8816b",
+  "task_id": "task_1879777100d74dd8816b",
+  "status": "queued",
+  "n": 2,
+  "progress": 0
+ },
+ "snapshots": [
+  {
+   "at": "2026-12-25T11:57:31+08:00",
+   "elapsed_s": 0.0,
+   "status": "queued",
+   "progress": 0,
+   "completed_count": 0,
+   "failed_count": 0,
+   "current_index": 0,
+   "skipped_count": 0,
+   "partial": null
+  },
+  {
+   "at": "2026-12-25T11:57:33+08:00",
+   "elapsed_s": 2.1,
+   "status": "processing",
+   "progress": 0,
+   "completed_count": 0,
+   "failed_count": 0,
+   "current_index": 0,
+   "skipped_count": 0,
+   "partial": null
+  },
+  {
+   "at": "2026-12-25T11:57:51+08:00",
+   "elapsed_s": 20.3,
+   "status": "processing",
+   "progress": 50,
+   "completed_count": 1,
+   "failed_count": 0,
+   "current_index": 1,
+   "skipped_count": 0,
+   "partial": null
+  },
+  {
+   "at": "2026-12-25T11:58:16+08:00",
+   "elapsed_s": 44.5,
+   "status": "completed",
+   "progress": 100,
+   "completed_count": 2,
+   "failed_count": 0,
+   "current_index": 1,
+   "skipped_count": 0,
+   "partial": false
+  }
+ ],
+ "task": {
+  "id": "task_1879777100d74dd8816b",
+  "status": "completed",
+  "progress": 100,
+  "n": 2,
+  "completed_count": 2,
+  "failed_count": 0,
+  "skipped_count": 0,
+  "partial": false,
+  "account": "900d7c0c7ba5",
+  "elapsed": 43.5,
+  "queue_elapsed": 0.0,
+  "total_elapsed": 43.5,
+  "failures": [],
+  "size": "1:1",
+  "resolution": "2K"
+ },
+ "files": [
+  {
+   "filename": "0f0c02f5f4984cdb841dc26856a2e825.webp",
+   "size": 302846,
+   "kind": "image",
+   "url": "/v1/media/0f0c02f5f4984cdb841dc26856a2e825.webp",
+   "width": 2048,
+   "height": 2048,
+   "size_applied": "matched",
+   "size_target": "2048x2048",
+   "upstream_width": 2048,
+   "upstream_height": 2048,
+   "index": 0,
+   "account": "768301c24b85",
+   "file": {
+    "path": "C:\\Users\\Administrator\\AppData\\Roaming\\Muse2API Studio\\data\\media\\0f0c02f5f4984cdb841dc26856a2e825.webp",
+    "format": "WEBP",
+    "mode": "RGB",
+    "width": 2048,
+    "height": 2048,
+    "megapixels": 4.19,
+    "bytes": 302846,
+    "sha256_first16": "42f991b8f1da35ad"
+   }
+  },
+  {
+   "filename": "1055713b0b2549b7aa520445843f31bc.webp",
+   "size": 308048,
+   "kind": "image",
+   "url": "/v1/media/1055713b0b2549b7aa520445843f31bc.webp",
+   "width": 2048,
+   "height": 2048,
+   "size_applied": "matched",
+   "size_target": "2048x2048",
+   "upstream_width": 2048,
+   "upstream_height": 2048,
+   "index": 1,
+   "account": "900d7c0c7ba5",
+   "file": {
+    "path": "C:\\Users\\Administrator\\AppData\\Roaming\\Muse2API Studio\\data\\media\\1055713b0b2549b7aa520445843f31bc.webp",
+    "format": "WEBP",
+    "mode": "RGB",
+    "width": 2048,
+    "height": 2048,
+    "megapixels": 4.19,
+    "bytes": 308048,
+    "sha256_first16": "ed167de9ecb0e296"
+   }
+  }
+ ],
+ "finished_at": "2026-12-25T11:58:16+08:00"
+}

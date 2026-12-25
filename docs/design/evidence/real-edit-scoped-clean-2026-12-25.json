@@ -1,0 +1,96 @@
+{
+  "tested_at": "2026-12-25T13:27:47.520484+08:00",
+  "task_id": "task_548a1d9d2fd9499aa8d0",
+  "purpose": "Real-account validation of the scoped clean-output branch: prompt asks to keep product detail but no poster copy, so clean_output stays effective and must remove overlays without wiping the printed packaging label",
+  "request": {
+    "endpoint": "POST /v1/images/edits",
+    "model": "muse-image-2.0",
+    "prompt": "保留商品细节，提升质感，做成干净的高级电商主图",
+    "size": "auto",
+    "resolution": "3K",
+    "n": 1,
+    "async": true,
+    "clean_output_requested": true,
+    "reference": {
+      "name": "real-canvas-asset-0.jpg",
+      "width": 1280,
+      "height": 1706,
+      "bytes": 114581,
+      "sha256": "2f8698e1e3115c7b4fb7315218417e24ff88898bddb42ff1b18bbb309b0bd8f7"
+    },
+    "reference_inline_omitted": true
+  },
+  "accepted": {
+    "http_status": 202,
+    "id": "task_548a1d9d2fd9499aa8d0",
+    "status": "queued"
+  },
+  "progress_events": [
+    {
+      "at": "2026-12-25T13:27:49.608131+08:00",
+      "elapsed_s": 2.0,
+      "status": "processing",
+      "progress": 5,
+      "completed_count": 0,
+      "failed_count": 0,
+      "clean_output": true,
+      "clean_output_effective": true,
+      "clean_output_copy_intent": false,
+      "clean_output_reason": "clean_scoped_to_overlay",
+      "account": "900d7c0c7ba5"
+    },
+    {
+      "at": "2026-12-25T13:27:55.762882+08:00",
+      "elapsed_s": 8.2,
+      "status": "processing",
+      "progress": 40,
+      "completed_count": 0,
+      "failed_count": 0,
+      "clean_output": true,
+      "clean_output_effective": true,
+      "clean_output_copy_intent": false,
+      "clean_output_reason": "clean_scoped_to_overlay",
+      "account": "900d7c0c7ba5"
+    },
+    {
+      "at": "2026-12-25T13:28:22.173969+08:00",
+      "elapsed_s": 34.6,
+      "status": "completed",
+      "progress": 100,
+      "completed_count": 0,
+      "failed_count": 0,
+      "clean_output": true,
+      "clean_output_effective": true,
+      "clean_output_copy_intent": false,
+      "clean_output_reason": "clean_scoped_to_overlay",
+      "account": "900d7c0c7ba5"
+    }
+  ],
+  "result": {
+    "status": "completed",
+    "completed_count": 0,
+    "failed_count": 0,
+    "clean_output_requested": true,
+    "clean_output_effective": true,
+    "clean_output_copy_intent": false,
+    "clean_output_reason": "clean_scoped_to_overlay",
+    "elapsed_s": 34.6,
+    "images": [
+      {
+        "index": 0,
+        "filename": "70b404e81eb44d729f4e5b70d34e206e.jpg",
+        "url": "/v1/media/70b404e81eb44d729f4e5b70d34e206e.jpg",
+        "account": "900d7c0c7ba5",
+        "width": 2304,
+        "height": 3072,
+        "upstream_width": 2304,
+        "upstream_height": 3072,
+        "size_applied": "matched",
+        "bytes": 1273032,
+        "sha256": "d180d37f1c5e77316c38b2f97c5a537250c56455388483de62461afb3b17de2d",
+        "path": "C:\\Users\\Administrator\\AppData\\Roaming\\Muse2API Studio\\data\\media\\70b404e81eb44d729f4e5b70d34e206e.jpg"
+      }
+    ]
+  },
+  "api_prompt_effective": "基于我本次上传附带的参考图片进行生图/编辑：保留商品细节，提升质感，做成干净的高级电商主图\n【参考图保真要求】：严格以本次上传的参考图1中的主体为唯一依据；主体的外形、结构、材质、颜色、包装、标签文字与标识都属于必须保留的细节。除用户明确要求改动的部分外，其余保持原样；禁止替换成其它主体，禁止把带标签或图案的表面改画成空白、纯色、变白或变形\n【画面构图与比例要求】：保持本次参考图1的原始宽高比与构图方向（3:4 竖图，参考图 1280×1706 像素）；按 3K 高分辨率直接输出 2304×3072 像素（基于参考图精细还原并等比放大细节，不要把商品重新设计成别的样子），保持主体比例与完整构图，禁止改成横屏、方图、拉伸变形或裁掉主体\n【目标输出尺寸】：最终成图必须是 2304×3072 像素的3:4 竖图（3K 高分辨率：长边 3072 像素），请直接按此画幅构图并输出，保持丰富清晰细节\n【纯净画面要求】：只清除参考图中叠加在画面上的水印、签名、角标及与商品无关的广告字样，不要新增水印；商品本体及包装上的商标、品名、标签、条码等印刷信息属于商品细节，必须完整保留（用户明确要求改写或去除包装标签的除外），不得抹白、留空或改写成其他商品\n【直出要求】：请直接按上述要求一次生成并交付成品图片，严禁在生图前停下来反问定版或只输出版式选项等我确认"
+}

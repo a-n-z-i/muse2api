@@ -16,16 +16,17 @@ with tempfile.TemporaryDirectory(prefix='muse-proxy-status-') as home:
  candidate={'server':'socks5://127.0.0.1:1081','username':'draft','password':'draft-secret'}
  @contextmanager
  def route(proxy):yield {'proxies':{}}
- session=Mock();session.__enter__=Mock(return_value=session);session.__exit__=Mock(return_value=False)
- response=Mock(status_code=200);response.json.return_value={'ip':'198.51.100.9'}
- session.get.return_value=response
+ renew_state={'error':None}
  def account():
   a=app.store.add_account({'hatch_sess':'fixture-cookie-'+str(len(app.store.accounts))},'fixture')
   app.store.update_account(a['id'],proxy=copy.deepcopy(original),ok=True,note='healthy-fixture')
   return a['id']
  def test(aid,proxy):
   req=app.ProxyTestRequest(proxy=app.AccountProxy(**proxy))
-  with patch.object(app,'request_proxy_context',route),patch('requests.Session',return_value=session),patch.object(app.engine,'renew_session_http',return_value={'status':'assigned'}):
+  def renew(*a,**kw):
+   if renew_state['error'] is not None: raise renew_state['error']
+   return {'status':'assigned'}
+  with patch.object(app,'request_proxy_context',route),patch('requests.Session',side_effect=AssertionError('third-party IP echo must never be called')),patch.object(app.engine,'renew_session_http',side_effect=renew):
    return app.test_account_proxy(aid,req)
  def save(aid,proxy):
   return app.patch_account(aid,app.AccountPatch(proxy=app.AccountProxy(**proxy)))
@@ -69,10 +70,11 @@ with tempfile.TemporaryDirectory(prefix='muse-proxy-status-') as home:
  assert aid not in app._PROXY_TEST_RECEIPTS
  print('PASS: retesting same route and repeated saves retain status; remove/delete clear receipts')
  aid=account()
- response.status_code=502
+ renew_state['error']=app.MuseProxyError('upstream 502')
  result=test(aid,candidate);record=save(aid,candidate)
  assert result['proxy_reachable'] is False and record['proxy_status']['proxy_reachable'] is False
- response.status_code=200
+ assert result['exit_ip'] is None
+ renew_state['error']=None
  print('PASS: failed tests remain failed after saving; never manufacture a green result')
 
 # Exercise the actual account-row renderer, including empty and failed records.

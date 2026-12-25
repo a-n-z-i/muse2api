@@ -1,0 +1,8 @@
+PASS: keep-original resolves to real reference dimensions and the explicit output-size instruction reaches the prompt
+PASS: clean_output defaults on for legacy clients, explicit false is honoured, user prompt is always preserved
+PASS: ffmpeg output is exactly 480x320 for keep-original, every ratio preset and explicit WxH; matching output untouched
+2026-12-25 09:16:48,330 [INFO] muse2api: 【图像任务】task_bc1df4066ede48ebad12 已受理：类型=参考图生图/编辑 请求尺寸=auto 目标尺寸=480x320 (keep) 参考图=[480x320] 纯净输出=关 用户提示词=9 字
+2026-12-25 09:16:48,407 [INFO] muse2api: 【图像任务】task_bc1df4066ede48ebad12 完成：目标尺寸=480x320 实际输出=480x320 尺寸策略=exact 提示词=203 字
+PASS: async task forwards original prompt + reference together, returns 480x320 actual receipt and saves a 480x320 PNG
+PASS: keep-original with unreadable reference fails early with a clear 400 instead of silently ignoring the option
+IMAGE EDIT SIZE / PROMPT / REFERENCE REGRESSION PASS

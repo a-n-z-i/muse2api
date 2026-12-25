@@ -27,7 +27,7 @@ from typing import Any
 
 import asyncio
 import copy
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import base64
 import collections
 import binascii
@@ -35,8 +35,10 @@ import io
 import hashlib
 import json
 import logging
+import math
 import os
 import secrets
+import subprocess
 import tempfile
 import re
 import queue
@@ -68,7 +70,8 @@ from store import (
     needs_one_tap_renewal,
 )
 from generation_timing import QueuePolicy, QueueSettings, TaskTiming
-from proxy import normalize_server, request_proxy_context, split_proxy_url
+from proxy import (HTTPProxyRelay, format_proxy_setting, normalize_server, parse_proxy_setting,
+                   request_proxy_context, split_proxy_url)
 from thumbnails import (VIDEO_FORMATS, ThumbnailUnavailable, clear_thumbnail,
                         source_version, video_thumbnail)
 
@@ -623,8 +626,15 @@ def safe_chat_stream(cookies: dict, prompt: str, expires: dict | None,
 class ImageRequest(BaseModel):
     prompt: str
     model: str = "muse-image"
-    n: int = 1
+    # Number of images to generate for this request (1..8). Each image is a separate paid/upstream
+    # generation; the batch is processed one-by-one through the existing account pool/GEN_LOCK.
+    n: int = Field(default=1, ge=1, le=8)
     size: str | None = None
+    # Explicit output pixels/quality tier, independent from the aspect ratio in `size`:
+    #   2K | 3K | 4K ... = long edge 2048 | 3072 | 4096 ... px (even/multiple-of-8 target)
+    #   "WIDTHxHEIGHT" = exact pixels; "original" = keep the reference's exact pixels
+    # Omitted -> legacy behaviour of `size` above (backward compatible for existing clients).
+    resolution: str | None = None
     aspect_ratio: str | None = None
     response_format: str = "url"      # url | b64_json
     timeout: int | None = Field(default=None, ge=1, le=600)
@@ -636,6 +646,9 @@ class ImageRequest(BaseModel):
     files: list | None = None
     reference_image: str | None = None
     async_: bool = Field(False, alias="async")
+    # Image-to-image only: keep the fork's default clean-output clause (strip reference watermark/text).
+    # Set false when the user explicitly wants copy/typography in the generated poster.
+    clean_output: bool = True
 
 
 class VideoRequest(BaseModel):
@@ -767,6 +780,13 @@ class ProxyTestRequest(BaseModel):
     proxy: AccountProxy
 
 
+class UserProxyRequest(BaseModel):
+    """全局用户代理设置；server 留空表示关闭并直连，可带协议或直接填 host:port。"""
+    server: str = ""
+    username: str = ""
+    password: SecretStr | None = None
+
+
 # ------------------------- 提示词构造 -------------------------
 def _image_value(value: Any) -> str | None:
     if isinstance(value, str):
@@ -862,10 +882,469 @@ def _reference_legend(kinds: list[str]) -> str:
         parts.append(f"{label} 是第 {index} 个附件（{_KIND_LABELS[kind][1]}）")
     return "附件对照：" + "，".join(parts)
 
-def build_image_prompt(r: ImageRequest, kinds: list[str] | None = None) -> str:
+
+# ------------------------- 图像输出尺寸：可验证的落地实现 -------------------------
+# Muse 网页只接受自然语言指令，没有可编程的 width/height 参数。仅靠“9:16/原图”几个字，
+# 上游会按自己的默认值出图（实测参考图 1280×1706 竖图，选了「自动跟随原图」却输出 1464×625 横图）。
+# 因此这里做两层保障：1) 把明确的目标尺寸写进提示词引导构图；2) 出图后用内置 ffmpeg 等比放大到
+# 覆盖目标画布再居中裁切到精确像素尺寸。auto 的目标就是参考图原始宽高；固定比例有确定像素目标。
+_IMAGE_KEEP_SIZE_VALUES = frozenset({
+    "auto", "keep", "original", "reference", "ref", "source", "same", "follow",
+    "原图", "跟随原图", "保持原图", "保持参考图尺寸",
+})
+_IMAGE_RATIO_OUTPUT = {
+    "1:1": (1024, 1024, "1:1 正方形"),
+    "16:9": (1280, 720, "16:9 宽屏横图"),
+    "9:16": (720, 1280, "9:16 竖屏竖图"),
+    "4:3": (1280, 960, "4:3 横图"),
+    "3:4": (960, 1280, "3:4 竖图"),
+}
+_IMAGE_RATIO_WORDS = (
+    ("9:16", ("9:16", "9/16", "portrait", "竖屏", "720x1280", "1080x1920")),
+    ("16:9", ("16:9", "16/9", "landscape", "横屏", "1280x720", "1920x1080")),
+    ("1:1", ("1:1", "square", "正方形", "1024x1024", "1080x1080")),
+    ("4:3", ("4:3", "4/3", "1440x1080")),
+    ("3:4", ("3:4", "3/4", "1080x1440")),
+)
+_IMAGE_MIN_OUTPUT_SIDE = 16
+_IMAGE_MAX_OUTPUT_SIDE = 8192
+# Resolution tiers are defined by the target's LONG EDGE, not by file size:
+# 2K=2048px, 3K=3072px, 4K=4096px (the short edge follows the chosen aspect ratio).
+_IMAGE_RESOLUTION_LONG_EDGE = {f"{n}k": n * 1024 for n in range(1, 9)}
+
+
+def _image_resolution_token(text: str | None) -> tuple[str, int] | None:
+    low = (text or "").strip().lower()
+    m = re.fullmatch(r"([1-8])\s*k", low)
+    if not m:
+        return None
+    key = f"{m.group(1)}k"
+    return key, _IMAGE_RESOLUTION_LONG_EDGE[key]
+
+
+def _image_tier_dimensions(long_edge: int, ratio_w: int, ratio_h: int) -> tuple[int, int]:
+    """Fit ratio_w:ratio_h into the requested long edge, snapping the short edge to a multiple of 8."""
+    if ratio_w >= ratio_h:
+        width = int(long_edge)
+        height = max(_IMAGE_MIN_OUTPUT_SIDE, int(round(long_edge * ratio_h / ratio_w / 8.0)) * 8)
+    else:
+        height = int(long_edge)
+        width = max(_IMAGE_MIN_OUTPUT_SIDE, int(round(long_edge * ratio_w / ratio_h / 8.0)) * 8)
+    return width, height
+
+
+def _as_bool(value: Any, default: bool = True) -> bool:
+    """multipart 表单值是字符串，JSON 值是布尔；不要把字符串 "false" 当真。"""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if not text:
+            return default
+        if text in ("0", "false", "no", "off", "none", "null"):
+            return False
+        if text in ("1", "true", "yes", "on"):
+            return True
+    return default
+
+
+def _image_dimensions(data: bytes) -> tuple[int, int] | None:
+    """Read pixel dimensions from PNG/JPEG/WebP/GIF/BMP headers without third-party packages."""
+    try:
+        view = memoryview(data)
+        if len(view) >= 24 and bytes(view[:8]) == b"\x89PNG\r\n\x1a\n" and bytes(view[12:16]) == b"IHDR":
+            return int.from_bytes(view[16:20], "big"), int.from_bytes(view[20:24], "big")
+        if len(view) >= 10 and bytes(view[:6]) in (b"GIF87a", b"GIF89a"):
+            return int.from_bytes(view[6:8], "little"), int.from_bytes(view[8:10], "little")
+        if len(view) >= 26 and bytes(view[:2]) == b"BM":
+            return abs(int.from_bytes(view[18:22], "little", signed=True)), abs(int.from_bytes(view[22:26], "little", signed=True))
+        if len(view) >= 30 and bytes(view[:4]) == b"RIFF" and bytes(view[8:12]) == b"WEBP":
+            chunk = bytes(view[12:16])
+            if chunk == b"VP8X":
+                return int.from_bytes(view[24:27], "little") + 1, int.from_bytes(view[27:30], "little") + 1
+            if chunk == b"VP8 " and len(view) >= 30 and bytes(view[23:26]) == b"\x9d\x01\x2a":
+                return int.from_bytes(view[26:28], "little") & 0x3FFF, int.from_bytes(view[28:30], "little") & 0x3FFF
+            if chunk == b"VP8L" and len(view) >= 25 and view[20] == 0x2F:
+                bits = int.from_bytes(view[21:25], "little")
+                return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+        if len(view) >= 4 and bytes(view[:2]) == b"\xff\xd8":
+            i = 2
+            while i + 9 < len(view):
+                if view[i] != 0xFF:
+                    i += 1
+                    continue
+                while i < len(view) and view[i] == 0xFF:
+                    i += 1
+                if i >= len(view):
+                    break
+                marker = view[i]
+                i += 1
+                if marker in (0x01, *range(0xD0, 0xDA)):
+                    continue
+                if i + 1 >= len(view):
+                    break
+                seg_len = int.from_bytes(view[i:i + 2], "big")
+                if seg_len < 2:
+                    break
+                if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                    if i + 7 <= len(view):
+                        return int.from_bytes(view[i + 5:i + 7], "big"), int.from_bytes(view[i + 3:i + 5], "big")
+                    break
+                i += seg_len
+    except Exception:  # noqa: BLE001 - malformed headers simply mean "unknown dimensions"
+        return None
+    return None
+
+
+def _data_url_dimensions(ref: str) -> tuple[int, int] | None:
+    try:
+        head, b64 = ref.split(",", 1)
+        if not head.lower().startswith("data:image/"):
+            return None
+        return _image_dimensions(base64.b64decode(b64, validate=False))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _image_ratio_name(text: str | None) -> str | None:
+    low = (text or "").strip().lower()
+    if not low:
+        return None
+    for ratio, words in _IMAGE_RATIO_WORDS:
+        if any(word in low for word in words):
+            return ratio
+    return None
+
+
+def _orientation_label(width: int, height: int) -> str:
+    if height > width:
+        return "竖图"
+    if width > height:
+        return "横图"
+    return "方图"
+
+
+def _shape_label(width: int, height: int) -> str:
+    """Human-friendly aspect: exact for the presets, nearest common ratio for arbitrary references."""
+    for ratio, words in _IMAGE_RATIO_WORDS:
+        rw, rh = (int(x) for x in ratio.split(":"))
+        if (width, height) in ((rw * 100, rh * 100), _IMAGE_RATIO_OUTPUT[ratio][:2]) or abs(width / height - rw / rh) <= (rw / rh) * 0.012:
+            return f"{ratio} {_orientation_label(width, height)}"
+    g = math.gcd(width, height) or 1
+    return f"{width // g}:{height // g} {_orientation_label(width, height)}"
+
+
+def _image_output_spec(req: ImageRequest, refs: list[str] | None = None,
+                       kinds: list[str] | None = None) -> dict | None:
+    """Resolve the requested output policy to concrete pixel dimensions.
+
+    `resolution` is an explicit output resolution independent from the aspect ratio in `size`:
+      2K/3K/4K -> long edge 2048/3072/4096 px, short edge follows the selected ratio;
+      original/auto -> keep the reference's exact width×height;
+      WxH -> exact target pixels (same bounds as legacy `size=WxH`).
+    Without `resolution`, the original `size` contract is preserved byte-for-byte (auto = keep
+    reference pixels, ratios use the legacy presets, explicit WxH = exact) so older clients and
+    already-issued API requests never change output size unexpectedly.
+    `size=3K` is also accepted as shorthand for a 3K square unless `aspect_ratio` supplies a ratio.
+    Returns None when no enforceable size was requested (legacy clients, no ratio/resolution).
+    Raises HTTPException(400) for an invalid explicit resolution or unreadable reference dimensions.
+    """
+    refs = list(refs if refs is not None else _image_references(req))
+    raw_size = (req.size or "").strip().lower()
+    raw_ratio = (req.aspect_ratio or "").strip().lower()
+    raw_resolution = (req.resolution or "").strip().lower()
+    keep_values = _IMAGE_KEEP_SIZE_VALUES
+
+    def reference_dimensions() -> tuple[int, int] | None:
+        """First image reference's exact pixels, or None if it is not an inline readable image."""
+        ref_index = None
+        if kinds:
+            try:
+                ref_index = kinds.index("image")
+            except ValueError:
+                return None
+        else:
+            ref_index = next((i for i, ref in enumerate(refs) if str(ref).lower().startswith("data:image/")), None)
+        if ref_index is None or ref_index >= len(refs):
+            return None
+        return _data_url_dimensions(refs[ref_index])
+
+    def keep_original() -> dict:
+        dims = reference_dimensions()
+        if not dims:
+            raise HTTPException(400, "无法读取参考图尺寸，不能保持原图尺寸；请改用固定画幅比例，或上传 JPEG/PNG/WebP/GIF/BMP 参考图")
+        width, height = int(dims[0]), int(dims[1])
+        if not (_IMAGE_MIN_OUTPUT_SIDE <= width <= _IMAGE_MAX_OUTPUT_SIDE and _IMAGE_MIN_OUTPUT_SIDE <= height <= _IMAGE_MAX_OUTPUT_SIDE):
+            raise HTTPException(400, f"参考图尺寸 {width}×{height} 超出可保持范围（每边 {_IMAGE_MIN_OUTPUT_SIDE}–{_IMAGE_MAX_OUTPUT_SIDE} 像素）；请改用固定画幅比例")
+        return {"mode": "keep", "width": width, "height": height, "label": _shape_label(width, height),
+                "requested": req.size or "auto"}
+
+    def tier_spec(tier: str, long_edge: int) -> dict:
+        # A fixed ratio (explicit size ratio or aspect_ratio) defines both dimensions.
+        ratio = _image_ratio_name(raw_size) or _image_ratio_name(raw_ratio)
+        if ratio:
+            rw, rh = (int(x) for x in ratio.split(":"))
+            width, height = _image_tier_dimensions(long_edge, rw, rh)
+            return {"mode": "tier", "tier": tier, "width": width, "height": height,
+                    "label": f"{ratio} {_orientation_label(width, height)}", "requested": raw_resolution or raw_size,
+                    "ratio": ratio}
+        # No fixed ratio: follow the reference's aspect when one is attached (image editing / i2i).
+        dims = reference_dimensions() if refs else None
+        if refs and not dims:
+            raise HTTPException(400, f"无法读取参考图尺寸，不能按原图比例计算 {tier.upper()} 目标；请改用固定画幅比例，或上传 JPEG/PNG/WebP/GIF/BMP 参考图")
+        if dims:
+            rw, rh = int(dims[0]), int(dims[1])
+            width, height = _image_tier_dimensions(long_edge, rw, rh)
+            return {"mode": "tier_ref", "tier": tier, "width": width, "height": height,
+                    "label": _shape_label(width, height), "requested": raw_resolution or raw_size,
+                    "reference_width": rw, "reference_height": rh}
+        # Tier with neither a ratio nor a reference: well-defined square output (API shorthand).
+        width, height = _image_tier_dimensions(long_edge, 1, 1)
+        return {"mode": "tier", "tier": tier, "width": width, "height": height,
+                "label": "1:1 正方形", "requested": raw_resolution or raw_size, "ratio": "1:1"}
+
+    def parse_exact(token: str) -> tuple[int, int] | None:
+        m = re.fullmatch(r"(\d{2,5})\s*[x×*]\s*(\d{2,5})", token)
+        return (int(m.group(1)), int(m.group(2))) if m else None
+
+    if raw_resolution:
+        exact = parse_exact(raw_resolution)
+        if exact:
+            width, height = exact
+            if _IMAGE_MIN_OUTPUT_SIDE <= width <= _IMAGE_MAX_OUTPUT_SIDE and _IMAGE_MIN_OUTPUT_SIDE <= height <= _IMAGE_MAX_OUTPUT_SIDE:
+                return {"mode": "exact", "width": width, "height": height, "label": _shape_label(width, height), "requested": raw_resolution}
+            raise HTTPException(400, f"输出分辨率 {width}×{height} 超出范围：每边需为 {_IMAGE_MIN_OUTPUT_SIDE}–{_IMAGE_MAX_OUTPUT_SIDE} 像素")
+        if raw_resolution in keep_values:
+            if not refs:
+                if raw_size in keep_values or raw_ratio in keep_values or not raw_size:
+                    raise HTTPException(400, "resolution=original 需要附带的参考图；纯文生图请选择 2K / 3K / 4K 或宽x高像素")
+                raise HTTPException(400, "resolution=original 不能与固定画幅比例同时使用：请将 size 设为 auto，移除固定比例，或改选 2K / 3K / 4K")
+            return keep_original()
+        parsed_tier = _image_resolution_token(raw_resolution)
+        if parsed_tier:
+            # UI/API may send the ratio in size; if size itself is a tier, look for ratio in aspect_ratio.
+            if _image_resolution_token(raw_size):
+                raw_size = ""
+            return tier_spec(*parsed_tier)
+        raise HTTPException(400, f"无法识别的输出分辨率 {req.resolution!r}；支持 2K / 3K / 4K（长边 2048 / 3072 / 4096 像素）、original（保持原图像素）或 宽x高（16–8192）")
+
+    # Legacy size-only path. `size=3K` is a new convenience, existing values below keep old outputs.
+    shorthand = _image_resolution_token(raw_size)
+    if shorthand:
+        raw_resolution = shorthand[0]
+        if raw_ratio:
+            raw_size, raw_ratio = raw_ratio, ""
+        else:
+            raw_size = ""
+        return tier_spec(*shorthand)
+    if raw_size in keep_values:
+        if not refs:
+            return None
+        return keep_original()
+    for token in (raw_size, raw_ratio):
+        if not token:
+            continue
+        exact = parse_exact(token)
+        if exact:
+            width, height = exact
+            if _IMAGE_MIN_OUTPUT_SIDE <= width <= _IMAGE_MAX_OUTPUT_SIDE and _IMAGE_MIN_OUTPUT_SIDE <= height <= _IMAGE_MAX_OUTPUT_SIDE:
+                return {"mode": "exact", "width": width, "height": height, "label": _shape_label(width, height), "requested": token}
+        ratio = _image_ratio_name(token)
+        if ratio:
+            width, height, label = _IMAGE_RATIO_OUTPUT[ratio]
+            return {"mode": "ratio", "width": width, "height": height, "label": label, "requested": token}
+    return None
+
+
+def _ffmpeg_executable() -> str | None:
+    """Locate ffmpeg: PATH first, then the portable runtime bundled with desktop/repo."""
+    names = ("ffmpeg.exe", "ffmpeg") if os.name == "nt" else ("ffmpeg",)
+    candidates: list[str] = []
+    found = shutil.which("ffmpeg")
+    if found:
+        candidates.append(found)
+    for part in (getattr(CFG, "extra_path", "") or "").split(os.pathsep):
+        if part:
+            candidates.extend(os.path.join(part, n) for n in names)
+    for base in (BASE_DIR, os.path.dirname(BASE_DIR)):
+        candidates.extend(os.path.join(base, "runtime", "ffmpeg", "bin", n) for n in names)
+    for c in candidates:
+        if c and os.path.isfile(c):
+            return c
+    return None
+
+
+def _resize_image_file_exact(res: dict, width: int, height: int) -> dict:
+    """Scale-to-cover + center crop the generated image to exact width×height, atomically replacing media."""
+    src = str(res.get("path") or "")
+    if not src or not os.path.isfile(src):
+        raise RuntimeError("生成结果文件不存在，无法调整尺寸")
+    ffmpeg = _ffmpeg_executable()
+    if not ffmpeg:
+        raise RuntimeError("找不到可用的 ffmpeg")
+    src_dir = os.path.dirname(src)
+    stem = os.path.splitext(os.path.basename(src))[0]
+    dst = os.path.join(src_dir, f"{stem}.png")
+    fd, tmp = tempfile.mkstemp(prefix=".size-", suffix=".png", dir=src_dir)
+    os.close(fd)
+    try:
+        vf = (f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,"
+              f"crop={width}:{height}")
+        proc = subprocess.run(
+            [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", src,
+             "-frames:v", "1", "-vf", vf, "-f", "image2", "-c:v", "png", tmp],
+            capture_output=True, text=True, timeout=180, check=False,
+        )
+        if proc.returncode != 0 or not os.path.isfile(tmp) or os.path.getsize(tmp) <= 0:
+            raise RuntimeError((proc.stderr or proc.stdout or "ffmpeg 未生成输出").strip()[:300])
+        with open(tmp, "rb") as fh:
+            got = _image_dimensions(fh.read(2 * 1024 * 1024))
+        if got != (width, height):
+            raise RuntimeError(f"后处理结果尺寸 {got} 与目标 {width}×{height} 不一致")
+        os.replace(tmp, dst)
+        tmp = ""
+        if os.path.normcase(os.path.abspath(dst)) != os.path.normcase(os.path.abspath(src)):
+            try:
+                os.remove(src)
+            except OSError:
+                pass
+        out = dict(res)
+        out.update({"path": dst, "filename": os.path.basename(dst), "size": os.path.getsize(dst),
+                    "mime": "image/png", "ext": ".png", "width": width, "height": height,
+                    "size_applied": "exact", "via": f"{res.get('via') or 'generation'}+size"})
+        return out
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def _finalize_generated_image(res: dict, req: ImageRequest, refs: list[str] | None = None) -> dict:
+    """Attach actual pixel dimensions; enforce the requested keep-original / ratio policy when possible."""
+    out = dict(res or {})
+    if out.get("kind") not in (None, "image"):
+        return out
+    actual: tuple[int, int] | None = None
+    path = str(out.get("path") or "")
+    if path and os.path.isfile(path):
+        try:
+            with open(path, "rb") as fh:
+                actual = _image_dimensions(fh.read(2 * 1024 * 1024))
+        except Exception:  # noqa: BLE001
+            actual = None
+    if actual:
+        out["width"], out["height"] = int(actual[0]), int(actual[1])
+    elif out.get("w") and out.get("h"):
+        out["width"], out["height"] = int(out["w"]), int(out["h"])
+    # Keep the upstream/native dimensions even after Lanczos upscaling.  This lets the receipt
+    # distinguish "upstream really generated 3K" from "native output was enlarged to 3K".
+    if out.get("width") and out.get("height"):
+        out["upstream_width"], out["upstream_height"] = int(out["width"]), int(out["height"])
+    out.setdefault("size_applied", "original")
+    spec = _image_output_spec(req, refs)
+    if not spec:
+        return out
+    target_w, target_h = int(spec["width"]), int(spec["height"])
+    out["size_target"] = f"{target_w}x{target_h}"
+    if out.get("width") == target_w and out.get("height") == target_h:
+        out["size_applied"] = "matched"
+        out["size_mode"] = spec["mode"]
+        return out
+    try:
+        sized = _resize_image_file_exact(out, target_w, target_h)
+        sized["size_target"] = f"{target_w}x{target_h}"
+        sized["size_mode"] = spec["mode"]
+        return sized
+    except Exception as exc:  # noqa: BLE001 - never throw away a paid generation because post-processing failed
+        log.warning("【图像尺寸】目标 %s×%s 后处理失败，保留上游原始输出 %s×%s：%s",
+                    target_w, target_h, out.get("width"), out.get("height"), exc)
+        out["size_applied"] = "original"
+        out["size_warning"] = f"保持目标尺寸 {target_w}×{target_h} 失败，已保留上游原始输出"
+        return out
+
+
+def _reference_size_labels(refs: list[str], kinds: list[str] | None = None) -> list[str]:
+    labels: list[str] = []
+    for index, ref in enumerate(refs):
+        kind = kinds[index] if kinds and index < len(kinds) else reference_kind(str(ref)[5:].split(";", 1)[0]) if str(ref).startswith("data:") else "image"
+        if kind != "image":
+            labels.append(f"{kind}:?")
+            continue
+        dims = _data_url_dimensions(str(ref))
+        labels.append(f"{dims[0]}x{dims[1]}" if dims else "image:?")
+    return labels
+
+
+# ------------------- 图像编辑：文案意图与参考保真（批量稳定性的根因修复） -------------------
+# 真实批量 8 张（参考图=带标签的罐装商品，提示词=「生成a+亚马逊海报+精修加文案+保留商品细节」，
+# clean_output 默认开）里，3 张把罐身标签抹成了空白、5 张保留了文案。根因不是参考图没上传成功，而是
+# 同一段提示词里同时写着「加文案 / 保留商品细节」和「彻底去除所有文字、输出绝对纯净无字画面」。
+# 模型只能每次随机服从一条。下面按用户明示意图收口：要文案时停用绝对去字；保留去字时只清外部水印，
+# 商品包装上的标签属于商品细节，不能被当成水印抹掉。
+_IMAGE_COPY_TOKENS = (
+    r"(?:文案|广告语|广告词|标语|口号|卖点|促销语|标题|题字|落款|花字|艺术字|海报字|字样|排版|字体|"
+    r"文字内容|说明文字|文字|文本|徽标|品牌标志|"
+    r"(?<![A-Za-z])(?:slogan|logo|headline|typography|lettering|copywriting|poster\s*copy|caption|text\s*overlay|text)(?![A-Za-z]))"
+)
+_IMAGE_COPY_NEGATED_RE = re.compile(
+    r"(?:不要|不需要|不添加|不加|不必|不用|不保留|不显示|不出现|不含|不带|别|禁止|避免|去掉|去除|清除|删除|移除|"
+    r"抹掉|抹去|擦除|擦掉|消除|免去|不改|不改动|不更改|不修改|别改|别修改|没有|无|零|"
+    r"(?<![A-Za-z])(?:no|not|without|remove|delete|strip|avoid|don't|do\s+not)(?![A-Za-z]))"
+    r"(?:加|添加|出现|保留|带有|包含|含|带)?[^，,。；;！!？?\n并而且但同再+＋]{0,10}?" + _IMAGE_COPY_TOKENS,
+    re.I,
+)
+_IMAGE_COPY_NEGATED_EN_RE = re.compile(
+    r"(?<![A-Za-z])(?:without|no|not|avoid|remove|delete|strip|don't|do\s+not)"
+    r"(?:\s+(?:any|all|the|a|an|watermarks?|and|or|signatures?|logos?|overlays?|existing|adding|extra|including|include))*"
+    r"\s+" + _IMAGE_COPY_TOKENS,
+    re.I,
+)
+_IMAGE_COPY_INTENT_RE = re.compile(_IMAGE_COPY_TOKENS, re.I)
+_IMAGE_CLEAN_POLICY_KEYS = ("clean_output", "clean_output_effective", "clean_output_copy_intent", "clean_output_reason")
+
+
+def image_copy_intent(prompt: str | None) -> bool:
+    """用户是否明确要画面里的文案/文字排版（排除「不要文字 / 去掉水印文字」这类否定说法）。"""
+    text = prompt or ""
+    scrubbed = _IMAGE_COPY_NEGATED_EN_RE.sub(lambda m: " " * len(m.group(0)), text)
+    scrubbed = _IMAGE_COPY_NEGATED_RE.sub(lambda m: " " * len(m.group(0)), scrubbed)
+    return bool(_IMAGE_COPY_INTENT_RE.search(scrubbed))
+
+
+def image_clean_policy(r: ImageRequest, kinds: list[str] | None = None) -> dict:
+    """把请求里的 clean_output 与用户真实意图对齐，结果随任务/响应回执返回给调用方。"""
+    refs = _image_references(r)
+    if kinds is None:
+        kinds = [reference_kind(str(ref)[5:].split(";", 1)[0]) if str(ref).startswith("data:") else "image"
+                 for ref in refs]
+    has_image = bool(refs) and "image" in kinds
+    copy_intent = image_copy_intent(r.prompt)
+    if not has_image:
+        effective, reason = False, "no_image_reference"
+    elif not r.clean_output:
+        effective, reason = False, "clean_output_off"
+    elif copy_intent:
+        effective, reason = False, "copy_requested_conflict"
+    else:
+        effective, reason = True, "clean_scoped_to_overlay"
+    return {"clean_output": bool(r.clean_output), "clean_output_effective": effective,
+            "clean_output_copy_intent": copy_intent, "clean_output_reason": reason}
+
+
+def build_image_prompt(r: ImageRequest, kinds: list[str] | None = None,
+                       output_spec: dict | None = None) -> str:
     refs = _image_references(r)
     has_ref = bool(refs)
     kinds = kinds or ["image"] * len(refs)
+    clean = image_clean_policy(r, kinds)
+    if output_spec is None:
+        output_spec = _image_output_spec(r, refs, kinds)
     if has_ref and any(k != "image" for k in kinds):
         parts = [f"基于我本次上传附带的参考素材（{_describe_kinds(kinds)}；{_reference_legend(kinds)}；"
                  f"只使用本次上传的这些附件，各附件的用途以下面的描述为准）"
@@ -876,10 +1355,32 @@ def build_image_prompt(r: ImageRequest, kinds: list[str] | None = None) -> str:
         parts = [f"基于我本次上传附带的参考图片进行生图/编辑：{r.prompt.strip()}"]
     else:
         parts = [f"全新文生图创作（当前未提供任何参考图，请勿查找历史相册或向用户索要原图，直接根据文字描述从零绘制生成一张全新图片）：{r.prompt.strip()}"]
+    if has_ref and "image" in kinds:
+        parts.append(
+            "【参考图保真要求】：严格以本次上传的参考图1中的主体为唯一依据；主体的外形、结构、材质、颜色、包装、"
+            "标签文字与标识都属于必须保留的细节。除用户明确要求改动的部分外，其余保持原样；禁止替换成其它主体，"
+            "禁止把带标签或图案的表面改画成空白、纯色、变白或变形")
     ar = (r.aspect_ratio or "").strip().lower()
     sz = (r.size or "").strip().lower()
 
-    if any(k in ar or k in sz for k in ("9:16", "9/16", "portrait", "竖屏", "720x1280", "1080x1920")):
+    if output_spec and output_spec.get("mode") == "keep":
+        width, height = int(output_spec["width"]), int(output_spec["height"])
+        parts.append(
+            f"【画面构图与比例要求】：严格保持本次参考图1的原始画布尺寸 {width}×{height} 像素"
+            f"（{output_spec.get('label') or _shape_label(width, height)}）；"
+            f"成图必须与参考图同方向、同宽高比，保持原图的主体比例与完整构图，"
+            f"禁止改成横屏、方图或其它画幅，最终输出 {width}×{height} 像素")
+    elif output_spec and output_spec.get("mode") == "tier_ref":
+        width, height = int(output_spec["width"]), int(output_spec["height"])
+        tier = str(output_spec.get("tier") or "").upper()
+        parts.append(
+            f"【画面构图与比例要求】：保持本次参考图1的原始宽高比与构图方向"
+            f"（{output_spec.get('label') or _shape_label(width, height)}，参考图 "
+            f"{output_spec.get('reference_width')}×{output_spec.get('reference_height')} 像素）；"
+            f"按 {tier} 高分辨率直接输出 {width}×{height} 像素（基于参考图精细还原并等比放大细节，"
+            f"不要把商品重新设计成别的样子），"
+            f"保持主体比例与完整构图，禁止改成横屏、方图、拉伸变形或裁掉主体")
+    elif any(k in ar or k in sz for k in ("9:16", "9/16", "portrait", "竖屏", "720x1280", "1080x1920")):
         parts.append("【画面构图与比例要求】：严格 9:16 竖屏满屏画幅（9:16 vertical portrait aspect ratio，高大于宽的手机全屏竖版画面），绝对不要生成横屏，保持垂直构图")
     elif any(k in ar or k in sz for k in ("16:9", "16/9", "landscape", "横屏", "1280x720", "1920x1080")):
         parts.append("【画面构图与比例要求】：16:9 宽屏横屏画幅（16:9 widescreen landscape aspect ratio）")
@@ -891,17 +1392,33 @@ def build_image_prompt(r: ImageRequest, kinds: list[str] | None = None) -> str:
         parts.append("【画面构图与比例要求】：3:4 竖向画幅")
     elif r.aspect_ratio:
         parts.append(f"【画面构图与比例要求】：{r.aspect_ratio} 画面比例")
-    elif r.size:
+    elif r.size and r.size.strip().lower() not in _IMAGE_KEEP_SIZE_VALUES:
         parts.append(f"尺寸/比例：{r.size}")
 
-    if has_ref and "image" in kinds:
-        parts.append("【纯净画面要求】：彻底清除并去除参考图中的所有文字、水印、签名、角标及Logo标记（clean image without any watermark, text, or logo），输出绝对纯净无字画面")
+    if output_spec and output_spec.get("mode") in ("ratio", "exact", "tier", "tier_ref"):
+        width, height = int(output_spec["width"]), int(output_spec["height"])
+        tier = output_spec.get("tier")
+        tier_hint = f"（{str(tier).upper()} 高分辨率：长边 {max(width, height)} 像素）" if tier else ""
+        parts.append(
+            f"【目标输出尺寸】：最终成图必须是 {width}×{height} 像素的"
+            f"{output_spec.get('label') or _shape_label(width, height)}{tier_hint}，请直接按此画幅构图并输出，保持丰富清晰细节")
 
-    parts.append("【直出要求】：请直接按上述要求一次生成并交付成品图片，严禁在生图前停下来核对细节冲突、反问定版或只输出版式选项等我确认")
+    if clean["clean_output_copy_intent"]:
+        parts.append(
+            "【文案保留要求】：用户明确需要海报文案/文字排版，请清晰排出可读的文字，用户给了具体文字时逐字照排，"
+            "未给时可依据商品信息拟写简短中文卖点；不要执行无字净化。商品包装原有的标签文字另行完整保留，"
+            "新增文案只能叠加排版，不得覆盖、替换或抹去包装标签")
+    elif clean["clean_output_effective"]:
+        parts.append(
+            "【纯净画面要求】：只清除参考图中叠加在画面上的水印、签名、角标及与商品无关的广告字样，不要新增水印；"
+            "商品本体及包装上的商标、品名、标签、条码等印刷信息属于商品细节，必须完整保留"
+            "（用户明确要求改写或去除包装标签的除外），不得抹白、留空或改写成其他商品")
+
+    parts.append("【直出要求】：请直接按上述要求一次生成并交付成品图片，严禁在生图前停下来反问定版或只输出版式选项等我确认")
 
     if r.extra:
         parts.append(r.extra)
-    return "，".join(parts)
+    return "\n".join(parts)
 
 
 def _content_text(content) -> str:
@@ -1789,15 +2306,54 @@ def models(_=Depends(auth)):
 
 
 # ------------------------- 生图 -------------------------
-def _image_response(req: ImageRequest, res: dict) -> dict:
+def _image_data_item(req: ImageRequest, res: dict) -> dict:
+    actual_size = f"{res['width']}x{res['height']}" if res.get("width") and res.get("height") else None
     item = {"revised_prompt": req.prompt, "url": media_url(res["filename"]),
-            "size": req.size or "auto", "kind": res["kind"], "bytes": res["size"]}
+            "size": actual_size or req.resolution or req.size or "auto", "kind": res["kind"], "bytes": res["size"]}
+    for key in ("width", "height", "size_applied", "size_target", "size_warning", "upstream_width", "upstream_height"):
+        if res.get(key) is not None:
+            item[key] = res[key]
+    if req.resolution:
+        item["resolution"] = req.resolution
     if req.response_format == "b64_json":
         fpath = res.get("path") or os.path.join(CFG.media_dir, res["filename"])
         with open(fpath, "rb") as f:
             item["b64_json"] = base64.b64encode(f.read()).decode()
         item.pop("url", None)
-    return {"created": int(time.time()), "data": [item]}
+    return item
+
+
+def _image_response(req: ImageRequest, res: dict, policy: dict | None = None) -> dict:
+    out = {"created": int(time.time()), "data": [_image_data_item(req, res)]}
+    out.update(policy if policy is not None else image_clean_policy(req))
+    return out
+
+
+def _image_batch_response(req: ImageRequest, images: list[dict], failures: list[dict] | None = None,
+                          policy: dict | None = None) -> dict:
+    """OpenAI-style data[] for n>1; completed images survive a partial later failure."""
+    failures = failures or []
+    skipped = max(0, int(req.n) - len(images) - len(failures))
+    out = {"created": int(time.time()), "data": [_image_data_item(req, res) for res in images],
+           "n": req.n, "completed_count": len(images), "failed_count": len(failures),
+           "skipped_count": skipped, "partial": bool(failures) or skipped > 0}
+    out.update(policy if policy is not None else image_clean_policy(req))
+    if failures:
+        out["errors"] = [{"index": int(f.get("index", 0)), "message": str(f.get("error") or f.get("message") or "生成失败")[:300]} for f in failures]
+    return out
+
+
+def _image_result_meta(res: dict, index: int | None = None, account: str | None = None) -> dict:
+    """Compact persistence/HTTP metadata for one completed image (never includes base64/reference credentials)."""
+    meta = {**{k: res[k] for k in ("filename", "size", "kind") if k in res}, "url": media_url(res["filename"])}
+    for key in ("width", "height", "size_applied", "size_target", "size_warning", "upstream_width", "upstream_height"):
+        if res.get(key) is not None:
+            meta[key] = res[key]
+    if index is not None:
+        meta["index"] = int(index)
+    if account:
+        meta["account"] = account
+    return meta
 
 
 def _generic_upload_mime(mime: str) -> bool:
@@ -1827,13 +2383,24 @@ def _prepare_reference_images(images: list[str]) -> list[str]:
 
 def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
                  idempotency_key: str | None = None):
-    """Opt-in polling avoids reverse-proxy timeouts; no generation is repeated by polling."""
+    """Opt-in polling avoids reverse-proxy timeouts; no generation is repeated by polling.
+
+    n>1 is one parent task processed sequentially in the same worker. Every item goes through the
+    normal GEN_LOCK/ACCOUNT_POOL protocol (so availability, proxies, retries and cooldowns still
+    apply); completed items are kept if a later item fails, and the parent ends as completed with
+    partial=true (or failed when nothing succeeded). n=1 keeps the original single-result shape.
+    """
     if idempotency_key and len(idempotency_key) > 256:
         raise HTTPException(400, "Idempotency-Key too long")
+    count = int(req.n or 1)
     key_hash = hashlib.sha256(idempotency_key.encode()).hexdigest() if idempotency_key else None
     request_hash = hashlib.sha256(json.dumps(
         {"request": req.model_dump(by_alias=True), "references": reference_images},
         sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    kinds = _reference_kinds(reference_images)
+    policy = image_clean_policy(req, kinds)
+    spec = _image_output_spec(req, reference_images, kinds)
+    target = f"{spec['width']}x{spec['height']} ({spec['mode']})" if spec else "上游默认（未指定固定尺寸）"
     with IMAGE_TASK_LOCK:
         tasks = list(store.tasks.values())
         if key_hash:
@@ -1844,7 +2411,7 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
                     return JSONResponse(status_code=202, content={
                         "id": existing["id"], "task_id": existing["id"],
                         "object": "image.task", "status": existing["status"],
-                        "progress": existing.get("progress", 0),
+                        "progress": existing.get("progress", 0), "n": existing.get("n", 1),
                         "created_at": existing["created_at"]})
         # ponytail: one Chromium worker; cap admission instead of adding a broker.
         if sum(t.get("kind") == "image" and t.get("status") in ("queued", "processing")
@@ -1852,11 +2419,20 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
             raise HTTPException(429, "Image queue is full; retry later")
         task = store.create_task("image", req.prompt)
         tid = task["id"]
-        store.update_task(tid, api_prompt=prompt, size=req.size,
+        store.update_task(tid, api_prompt=prompt, size=req.size, resolution=req.resolution, n=count,
+                          images=[], failures=[], completed_count=0, failed_count=0, skipped_count=0,
                           response_format=req.response_format, progress=0, queue_elapsed=0.0,
-                          image_request_key=key_hash, image_request_hash=request_hash)
+                          image_request_key=key_hash, image_request_hash=request_hash, **policy)
+    log.info("【图像任务】%s 已受理：类型=%s 张数=%d 请求尺寸=%s 输出分辨率=%s 目标尺寸=%s 参考图=[%s] 纯净去字=请求%s/实际%s(%s) 用户提示词=%d 字",
+             tid, "参考图生图/编辑" if reference_images else "文生图", count, req.size or req.aspect_ratio or "未指定", req.resolution or "未指定",
+             target, ", ".join(_reference_size_labels(reference_images, kinds)) or "无",
+             "开" if policy["clean_output"] else "关", "生效" if policy["clean_output_effective"] else "停用",
+             policy["clean_output_reason"], len(req.prompt.strip()))
 
     def worker():
+        if count > 1:
+            worker_batch()
+            return
         timing = TaskTiming(store, tid)
         def _on_acquired():
             timing.acquired()
@@ -1868,27 +2444,129 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
                 on_progress=lambda p: store.update_task(tid, progress=p),
                 on_acquired=_on_acquired, on_account=timing.account,
                 on_queue=timing.queued, on_error=timing.error)
+            res = _finalize_generated_image(res, req, reference_images)
             # Store only media metadata, not large base64 payloads or reference credentials.
+            meta = _image_result_meta(res, 0, acc_id)
             store.update_task(tid, status="completed", progress=100, account=acc_id,
                               **timing.finish(),
                               url=media_url(res["filename"]),
-                              result={**{k: res[k] for k in ("filename", "size", "kind")},
-                                      "url": media_url(res["filename"])})
+                              result=meta, images=[meta],
+                              **{k: res[k] for k in ("width", "height", "size_applied", "size_target", "size_warning", "upstream_width", "upstream_height") if res.get(k) is not None})
+            log.info("【图像任务】%s 完成：目标尺寸=%s 实际输出=%sx%s 尺寸策略=%s 上游原图=%sx%s 提示词=%d 字",
+                     tid, res.get("size_target") or "上游默认", res.get("width"), res.get("height"),
+                     res.get("size_applied") or "original", res.get("upstream_width"), res.get("upstream_height"), len(prompt))
         except Exception as exc:  # noqa: BLE001
             store.update_task(tid, status="failed", error=str(exc),
                               **timing.finish())
 
+    def worker_batch():
+        """Generate count variants sequentially; keep already-paid successes on a later failure."""
+        started_mono = time.monotonic()
+        total_queue = [0.0]
+        started_wall = [None]
+        successes: list[dict] = []
+        failures: list[dict] = []
+        timeout_each = req.timeout or CFG.image_timeout
+
+        def _queued(seconds):
+            total_queue[0] += max(0.0, float(seconds or 0))
+            store.update_task(tid, queue_elapsed=round(total_queue[0], 1))
+
+        def _acquired():
+            if started_wall[0] is None:
+                started_wall[0] = time.time()
+                store.update_task(tid, status="processing", started_at=started_wall[0])
+
+        for index in range(count):
+            def _progress(p, idx=index):
+                overall = min(99, int(((idx + max(0.0, min(100.0, float(p))) / 100.0) / count) * 100))
+                store.update_task(tid, progress=overall, current_index=idx)
+            def _account(aid, attempt, idx=index):
+                store.update_task(tid, account=aid, attempt=attempt, current_index=idx)
+            try:
+                store.update_task(tid, current_index=index, completed_count=len(successes), failed_count=len(failures), images=list(successes), failures=list(failures))
+                res, acc_id = _run_generation(
+                    prompt, "image", timeout_each, reference_images=reference_images,
+                    on_progress=_progress, on_acquired=_acquired, on_account=_account,
+                    on_queue=_queued, on_error=lambda msg: store.update_task(tid, last_error=msg))
+                res = _finalize_generated_image(res, req, reference_images)
+                meta = _image_result_meta(res, index, acc_id)
+                successes.append(meta)
+                store.update_task(tid, progress=min(99, int(((index + 1) / count) * 100)),
+                                  completed_count=len(successes), images=list(successes),
+                                  account=acc_id, url=meta["url"], result=successes[0])
+                log.info("【图像任务】%s 批量进度 %d/%d：第 %d 张完成 实际输出=%sx%s 尺寸策略=%s 上游原图=%sx%s 账号=%s",
+                         tid, len(successes), count, index + 1, res.get("width"), res.get("height"),
+                         res.get("size_applied") or "original", res.get("upstream_width"), res.get("upstream_height"), acc_id)
+            except Exception as exc:  # noqa: BLE001 - record item error; never discard earlier delivered images
+                failures.append({"index": index, "error": str(exc)[:300]})
+                store.update_task(tid, failures=list(failures), failed_count=len(failures), last_error=str(exc)[:300])
+                log.warning("【图像任务】%s 批量第 %d/%d 张失败，停止剩余项以避免重复消耗：%s", tid, index + 1, count, str(exc)[:200])
+                break
+
+        total = round(max(0.0, time.monotonic() - started_mono), 1)
+        queued_total = round(total_queue[0], 1)
+        timing_fields = {"elapsed": round(max(0.0, total - queued_total), 1) if started_wall[0] is not None else 0,
+                         "queue_elapsed": queued_total, "total_elapsed": total}
+        if successes:
+            first = successes[0]
+            first_keys = {k: first[k] for k in ("url", "width", "height", "size_applied", "size_target", "size_warning", "upstream_width", "upstream_height") if first.get(k) is not None}
+            store.update_task(tid, status="completed", progress=100, images=list(successes), failures=list(failures),
+                              completed_count=len(successes), failed_count=len(failures), partial=bool(failures),
+                              skipped_count=max(0, count - len(successes) - len(failures)),
+                              error=None, n=count, **timing_fields, result=first, **first_keys)
+            log.info("【图像任务】%s 批量结束：成功 %d/%d 张，失败 %d 张", tid, len(successes), count, len(failures))
+        else:
+            err = failures[0]["error"] if failures else "批量生成失败"
+            store.update_task(tid, status="failed", progress=100, images=[], failures=list(failures),
+                              completed_count=0, failed_count=len(failures), skipped_count=max(0, count - len(failures)), partial=False,
+                              error=err, n=count, **timing_fields)
+
     threading.Thread(target=worker, daemon=True).start()
     return JSONResponse(status_code=202, content={
         "id": tid, "task_id": tid, "object": "image.task", "status": "queued",
-        "progress": 0, "created_at": task["created_at"]})
+        "progress": 0, "n": count, "created_at": task["created_at"]})
+
+
+async def _generate_image_batch_now(req: ImageRequest, prompt: str, refs: list[str], timeout: int) -> dict:
+    """Synchronous n>1: same sequential/keep-successes contract as the async worker."""
+    successes: list[dict] = []
+    failures: list[dict] = []
+    for index in range(req.n):
+        try:
+            res, acc_id = await asyncio.to_thread(
+                _run_generation, prompt, "image", timeout, reference_images=refs)
+            res = await asyncio.to_thread(_finalize_generated_image, res, req, refs)
+            successes.append(_image_result_meta(res, index, acc_id))
+            log.info("【图像任务】同步批量 %d/%d 完成：输出=%sx%s 策略=%s", index + 1, req.n,
+                     res.get("width"), res.get("height"), res.get("size_applied") or "original")
+        except Exception as exc:  # noqa: BLE001
+            failures.append({"index": index, "error": str(exc)[:300]})
+            log.warning("【图像任务】同步批量第 %d/%d 张失败：%s", index + 1, req.n, str(exc)[:200])
+            if not successes:
+                raise
+            break
+    return _image_batch_response(req, successes, failures)
+
+
+def _image_batch_count(value) -> int:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "n 必须是 1–8 的整数") from None
+    if isinstance(value, float) and not value.is_integer():
+        raise HTTPException(400, "n 必须是 1–8 的整数")
+    if not 1 <= n <= 8:
+        raise HTTPException(400, "n 必须是 1–8 的整数（一次批量最多 8 张）")
+    return n
 
 
 @app.post("/v1/images/tasks")
 def create_image_task(req: ImageRequest,
                       idempotency_key: str | None = Header(default=None), _=Depends(auth)):
     refs = _prepare_reference_images(_image_references(req))
-    return _queue_image(req, build_image_prompt(req, _reference_kinds(refs)), refs, idempotency_key)
+    kinds = _reference_kinds(refs)
+    return _queue_image(req, build_image_prompt(req, kinds, _image_output_spec(req, refs, kinds)), refs, idempotency_key)
 
 
 @app.get("/v1/images/tasks/{task_id}")
@@ -1898,9 +2576,13 @@ def get_image_task(task_id: str, _=Depends(auth)):
         raise HTTPException(404, "image task 不存在")
     out = dict(task)
     if out.get("status") == "completed":
-        req = ImageRequest(prompt=out["prompt"], size=out.get("size"),
-                           response_format=out.get("response_format") or "url")
-        out.update(_image_response(req, out["result"]))
+        req = ImageRequest(prompt=out["prompt"], size=out.get("size"), resolution=out.get("resolution"),
+                           response_format=out.get("response_format") or "url", n=out.get("n", 1))
+        stored_policy = {k: out[k] for k in _IMAGE_CLEAN_POLICY_KEYS if k in out} or None
+        if int(out.get("n", 1)) > 1:
+            out.update(_image_batch_response(req, out.get("images") or [], out.get("failures") or [], stored_policy))
+        else:
+            out.update(_image_response(req, out["result"], stored_policy))
     return out
 
 
@@ -1909,13 +2591,22 @@ async def images_generations(req: ImageRequest, _=Depends(auth)):
     ref_images = await asyncio.to_thread(
         _prepare_reference_images, _image_references(req))
 
-    prompt = build_image_prompt(req, _reference_kinds(ref_images))
+    kinds = _reference_kinds(ref_images)
+    prompt = build_image_prompt(req, kinds, _image_output_spec(req, ref_images, kinds))
     timeout = req.timeout or CFG.image_timeout
     if req.async_:
         return _queue_image(req, prompt, ref_images)
+    if req.n > 1:
+        try:
+            return await _generate_image_batch_now(req, prompt, ref_images, timeout)
+        except MuseAuthError as exc:
+            raise HTTPException(401, str(exc)) from exc
+        except MuseGenerationError as exc:
+            raise HTTPException(502, str(exc)) from exc
     try:
         res, _acc = await asyncio.to_thread(
             _run_generation, prompt, "image", timeout, reference_images=ref_images)
+        res = await asyncio.to_thread(_finalize_generated_image, res, req, ref_images)
     except MuseAuthError as exc:
         raise HTTPException(401, str(exc)) from exc
     except MuseGenerationError as exc:
@@ -1930,11 +2621,14 @@ async def images_edits(request: Request, _=Depends(auth)):
     prompt = ""
     model = "muse-image"
     size = None
+    resolution = None
     aspect_ratio = None
     response_format = "url"
     timeout = None
     ref_image_data: list[str] = []
     async_mode = False
+    clean_output = True
+    n = 1
 
     if "multipart/form-data" in content_type:
         form = await request.form(
@@ -1943,6 +2637,8 @@ async def images_edits(request: Request, _=Depends(auth)):
         prompt = form.get("prompt") or ""
         model = form.get("model") or "muse-image"
         size = form.get("size")
+        resolution = form.get("resolution")
+        n = _image_batch_count(form.get("n") if form.get("n") not in (None, "") else 1)
         aspect_ratio = form.get("aspect_ratio")
         response_format = form.get("response_format") or "url"
         timeout_val = form.get("timeout")
@@ -1951,6 +2647,7 @@ async def images_edits(request: Request, _=Depends(auth)):
                 timeout = int(timeout_val)
             except ValueError:
                 pass
+        clean_output = _as_bool(form.get("clean_output"), True)
         # image 可重复提交；video / audio / file 同样可重复，按字段顺序排在 image 之后
         img_fields = [(name, value) for name in ("image", "image[]", "video", "audio", "file")
                       for value in form.getlist(name)]
@@ -1982,9 +2679,12 @@ async def images_edits(request: Request, _=Depends(auth)):
         prompt = body.get("prompt") or ""
         model = body.get("model") or "muse-image"
         size = body.get("size")
+        resolution = body.get("resolution")
+        n = _image_batch_count(body.get("n", 1))
         aspect_ratio = body.get("aspect_ratio")
         response_format = body.get("response_format") or "url"
         timeout = body.get("timeout")
+        clean_output = _as_bool(body.get("clean_output"), True)
         raw_images = body.get("images")
         if raw_images is not None and not isinstance(raw_images, list):
             raise HTTPException(400, "images 必须是数组")
@@ -1998,23 +2698,35 @@ async def images_edits(request: Request, _=Depends(auth)):
     req_obj = ImageRequest(
         prompt=prompt,
         model=model,
+        n=n,
         size=size,
+        resolution=resolution,
         aspect_ratio=aspect_ratio,
         response_format=response_format,
         timeout=timeout,
         images=ref_image_data,
+        clean_output=clean_output,
         **{"async": async_mode}
     )
     ref_image_data = await asyncio.to_thread(
         _prepare_reference_images, ref_image_data)
-    full_prompt = build_image_prompt(req_obj, _reference_kinds(ref_image_data))
+    kinds = _reference_kinds(ref_image_data)
+    full_prompt = build_image_prompt(req_obj, kinds, _image_output_spec(req_obj, ref_image_data, kinds))
     gen_timeout = timeout or CFG.image_timeout
     if req_obj.async_:
         return _queue_image(req_obj, full_prompt, ref_image_data)
+    if req_obj.n > 1:
+        try:
+            return await _generate_image_batch_now(req_obj, full_prompt, ref_image_data, gen_timeout)
+        except MuseAuthError as exc:
+            raise HTTPException(401, str(exc)) from exc
+        except MuseGenerationError as exc:
+            raise HTTPException(502, str(exc)) from exc
     try:
         res, _acc = await asyncio.to_thread(
             _run_generation, full_prompt, "image", gen_timeout,
             reference_images=ref_image_data)
+        res = await asyncio.to_thread(_finalize_generated_image, res, req_obj, ref_image_data)
     except MuseAuthError as exc:
         raise HTTPException(401, str(exc)) from exc
     except MuseGenerationError as exc:
@@ -2704,6 +3416,68 @@ def _clear_media_thumbnail(name: str):
         log.warning("Could not remove cached thumbnail for %s", name)
 
 
+# ------------------------- 管理：全局用户代理 -------------------------
+def _public_user_proxy() -> dict:
+    proxy = getattr(CFG, "user_proxy", None)
+    if not proxy:
+        return {"enabled": False, "server": "", "username": "", "has_password": False}
+    return {"enabled": True, "server": proxy["server"],
+            "username": proxy.get("username", ""),
+            "has_password": bool(proxy.get("password"))}
+
+
+@app.get("/admin/proxy")
+def get_user_proxy(_=Depends(auth)):
+    """读取全局用户代理设置（密码永不回显）。"""
+    return _public_user_proxy()
+
+
+@app.put("/admin/proxy")
+def save_user_proxy(req: UserProxyRequest, _=Depends(auth)):
+    """保存全局用户代理并立即更新运行时 CFG.user_proxy；写入 .env 供重启后继续生效。
+
+    支持 ``127.0.0.1:7897``、``http://127.0.0.1:7897``、``socks5://127.0.0.1:1080``；
+    server 留空表示关闭全局代理恢复直连。Muse HTTP 续签/保活/额度、生成浏览器上下文、
+    桌面端内嵌登录视图与 Fork 更新检查都会默认使用它；账号单独配置的代理优先。
+    """
+    previous = copy.deepcopy(getattr(CFG, "user_proxy", None))
+    raw = (req.server or "").strip()
+    proxy = None
+    if raw:
+        if "://" not in raw:
+            raw = "http://" + raw
+        try:
+            model = AccountProxy(server=raw, username=req.username or "", password=req.password)
+            try:
+                proxy = model.configuration(previous)
+            except HTTPException as exc:
+                if exc.status_code == 400:
+                    raise HTTPException(400, "修改代理地址或用户名时，请重新填写代理密码") from None
+                raise
+        except HTTPException:
+            raise
+        except Exception:
+            # pydantic ValidationError -> 422；不回显带凭据的原始输入。
+            raise HTTPException(422, "代理地址格式无效；示例：127.0.0.1:7897、http://host:port 或 socks5://host:port") from None
+    url = format_proxy_setting(proxy)
+    try:
+        _persist_env("MUSE2API_USER_PROXY", url)
+    except Exception:
+        log.exception("保存全局代理配置失败")
+        raise HTTPException(500, "无法写入本机 .env，全局代理未修改") from None
+    if url:
+        os.environ["MUSE2API_USER_PROXY"] = url
+    else:
+        os.environ.pop("MUSE2API_USER_PROXY", None)
+    CFG.user_proxy = proxy
+    _UPDATE_CACHE["ts"] = 0.0
+    _UPDATE_CACHE["data"] = None
+    log.info("全局用户代理已%s%s", "启用: " if proxy else "关闭", proxy["server"] if proxy else "直连")
+    result = _public_user_proxy()
+    result["message"] = ("全局代理已保存并生效" if proxy else "已关闭全局代理，后续请求恢复直连")
+    return result
+
+
 # ------------------------- 管理：总览 -------------------------
 @app.get("/admin/status")
 def admin_status(_=Depends(auth)):
@@ -2717,6 +3491,7 @@ def admin_status(_=Depends(auth)):
         if os.path.isdir(CFG.media_dir) else 0,
         "browser_running": bool(engine.proc and engine.proc.poll() is None),
         "essential_cookies": list(ESSENTIAL_COOKIES),
+        "user_proxy": _public_user_proxy(),
         "base_url": f"{base}/v1" if base else "",
         "config": {"site": CFG.site_url, "cdp_port": CFG.cdp_port,
                    "image_timeout": CFG.image_timeout,
@@ -2727,9 +3502,34 @@ def admin_status(_=Depends(auth)):
 
 
 # ------------------------- 管理：账号池 -------------------------
+def _accounts_with_parsed_quota() -> list[dict]:
+    """Return cached quota views re-parsed with the current parser.
+
+    Quota snapshots written by older builds kept only the raw Meta/Muse Settings text and a
+    partial parse (for zh-CN 「免费版 / 周限额重置时间 / 额外的使用额度」 plan/reset/extra were
+    missing). The raw text is the source of truth, so enrich it on read without another
+    browser round-trip or rewriting the account file. Fresh probes still overwrite via /quota.
+    """
+    items = store.list_accounts()
+    for item in items:
+        q = item.get("quota")
+        if not isinstance(q, dict) or not isinstance(q.get("raw"), str) or not q["raw"].strip():
+            continue
+        parsed = engine._parse_quota(q["raw"])
+        if not parsed.get("found"):
+            continue
+        merged = {**q}
+        for key, value in parsed.items():
+            if key != "found":
+                merged[key] = value
+        merged["found"] = True
+        item["quota"] = merged
+    return items
+
+
 @app.get("/admin/accounts")
 def list_accounts(_=Depends(auth)):
-    return {"accounts": store.list_accounts(), "stats": store.stats()}
+    return {"accounts": _accounts_with_parsed_quota(), "stats": store.stats()}
 
 
 @app.post("/admin/accounts")
@@ -2814,8 +3614,6 @@ def patch_account(aid: str, req: AccountPatch, _=Depends(auth)):
 
 @app.post("/admin/accounts/{aid}/proxy/test")
 def test_account_proxy(aid: str, req: ProxyTestRequest | None = None, _=Depends(auth)):
-    import ipaddress
-    import requests
     with _account_operation(aid) as acc:
         proxy = req.proxy.configuration(acc.get("proxy")) if req is not None else _account_proxy(acc)
         if not proxy:
@@ -2824,31 +3622,26 @@ def test_account_proxy(aid: str, req: ProxyTestRequest | None = None, _=Depends(
         result = {"ok": False, "proxy_configured": True, "proxy_reachable": False,
                   "exit_ip": None, "session_ok": None, "workspace_status": None}
         try:
-            # Fixed HTTPS endpoint receives no Muse cookies or proxy credentials.
-            with request_proxy_context(proxy) as proxy_options, requests.Session() as session:
-                session.trust_env = False
-                response = session.get("https://api.ipify.org?format=json",
-                                       timeout=(5, 10), allow_redirects=False,
-                                       **proxy_options)
-            if response.status_code != 200:
-                raise MuseProxyError("代理出口检测未成功，请检查代理连接或认证")
-            result["exit_ip"] = str(ipaddress.ip_address(response.json()["ip"]))
-            result["proxy_reachable"] = True
+            # 只通过账号代理访问 muse.ai 自己的会话接口，验证代理连通与会话状态。
+            # 不再调用任何第三方 IP 回显/遥测服务，因此 exit_ip 恒为 None。
             checked = engine.renew_session_http(acc.get("cookies") or {}, acc.get("cookies_exp"),
                                                 wake_vm=False, proxy=proxy)
-            result.update(ok=True, session_ok=True, workspace_status=checked.get("status"),
-                          message="代理出口与 Muse 会话检查通过；生成能力请使用账号测试和实际任务验证")
+            result.update(ok=True, proxy_reachable=True, session_ok=True,
+                          workspace_status=checked.get("status"),
+                          message="经账号代理的 Muse 会话检查通过；未调用第三方 IP 查询服务，生成能力请用实际任务验证")
         except MuseAuthError:
-            result.update(session_ok=False, message="代理可连接，但 Muse 会话认证失败，请重新导入 Cookie")
-        except MuseProxyError as exc:
-            result["message"] = str(exc)
+            result.update(proxy_reachable=True, session_ok=False,
+                          message="代理可连接，但 Muse 会话认证失败，请重新导入 Cookie")
+        except MuseProxyError:
+            result["message"] = "账号代理连接失败，请检查代理地址、认证和网络"
         except MuseSessionUnavailable as exc:
+            result.update(proxy_reachable=True)
             _persist_session_cookies(aid, exc.cookies, exc.cookies_exp)
             result.update(session_ok=False, message=str(exc))
         except MuseGenerationError as exc:
             result.update(session_ok=False, message=str(exc))
-        except (requests.RequestException, ValueError, KeyError, TypeError):
-            result["message"] = "代理出口检测失败，请检查代理地址、认证和网络"
+        except (ValueError, KeyError, TypeError):
+            result["message"] = "代理检测失败，请检查代理地址、认证和网络"
         recorded = {**result, "checked_at": int(time.time())}
         tested_saved = False
         with ACCOUNT_POOL.cond:
@@ -3513,19 +4306,23 @@ def get_keepalive_status(_=Depends(auth)):
     return KEEPALIVE_STATE
 
 
-# ------------------------- 仓库实时更新检测、通知与一键在线升级 -------------------------
-REPO_SLUG = os.environ.get("MUSE2API_REPOSITORY", "czg86389-hub/muse2api")
-if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", REPO_SLUG):
-    raise ValueError("Invalid MUSE2API_REPOSITORY")
-REPO_REF = os.environ.get("MUSE2API_REPO_REF", "main")
-REPO_URL = f"https://github.com/{REPO_SLUG}"
+# ------------------------- 我的 Fork 仓库更新检测与显式升级（仅 PLFENG/muse2api） -------------------------
+# 更新源硬编码为用户自己的 Fork：不读取原仓库、不接受环境变量改写仓库地址。
+# 这里也不含任何运行时 push / 提 PR / 向原仓库回传数据的代码。
+FORK_SLUG = "PLFENG/muse2api"
+REPO_SLUG = FORK_SLUG
+REPO_URL = f"https://github.com/{FORK_SLUG}"
+REPO_CLONE_URL = f"{REPO_URL}.git"
+REPO_REF = os.environ.get("MUSE2API_REPO_REF", "main").strip() or "main"
+if not re.fullmatch(r"[A-Za-z0-9_.-]+", REPO_REF) or ".." in REPO_REF:
+    raise ValueError("Invalid MUSE2API_REPO_REF")
 MANAGED_DEPLOYMENT = os.environ.get("MUSE2API_MANAGED_DEPLOYMENT", "0") == "1"
 TRACKED_REPO_PATHS = [
     "app.py", "engine.py", "store.py", "cdp.py", "config.py", "proxy.py",
     "generation_timing.py", "thumbnails.py", "GENERATION_QUEUE.md", "VERSION_REPORTING.md",
     "admin.html", "README.md", "version.json", "requirements.txt",
     "Dockerfile", "docker-compose.yml", ".env.example", ".gitignore",
-    "LICENSE", "extension", "deploy", "tools", "web",
+    "LICENSE", "extension", "deploy", "tools", "web", "desktop", "docs",
 ]
 _UPDATE_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
 
@@ -3546,24 +4343,24 @@ def _read_env_key(key: str) -> str:
     return ""
 
 
-def _github_update_transport(token: str = "") -> tuple[str, str, int]:
-    """Return (mirror_prefix, http_proxy, timeout_sec) scoped strictly to the GitHub updater."""
+def _github_update_transport() -> tuple[str, str, int]:
+    """Return (mirror_prefix, http_proxy, timeout_sec) scoped strictly to the fork updater."""
     raw_prefix = (
         _read_env_key("MUSE2API_GITHUB_PROXY_PREFIX")
         or _read_env_key("GITHUB_PROXY_PREFIX")
     ).strip()
     prefix = raw_prefix.rstrip("/") if raw_prefix.startswith(("http://", "https://")) else ""
-    allow_token = (
-        _read_env_key("MUSE2API_GITHUB_PROXY_ALLOW_TOKEN") == "1"
-        or _read_env_key("GITHUB_PROXY_ALLOW_TOKEN") == "1"
-    )
-    if prefix and token and not allow_token:
-        # Never forward GITHUB_TOKEN or private repo URLs to third-party public mirrors by default.
+    if prefix and not re.fullmatch(r"https?://[A-Za-z0-9._~:/?#@!$&'()*+,;=%-]+", prefix):
         prefix = ""
     update_proxy = (
         _read_env_key("MUSE2API_GITHUB_UPDATE_PROXY")
         or _read_env_key("GITHUB_UPDATE_PROXY")
     ).strip()
+    if not update_proxy:
+        # 未单独指定更新代理时，沿用桌面端/后端的全局用户代理（账号代理不作用于更新）。
+        global_proxy = getattr(CFG, "user_proxy", None)
+        if global_proxy:
+            update_proxy = format_proxy_setting(global_proxy)
     try:
         timeout = max(4, int(_read_env_key("MUSE2API_GITHUB_TIMEOUT") or "12"))
     except ValueError:
@@ -3571,37 +4368,41 @@ def _github_update_transport(token: str = "") -> tuple[str, str, int]:
     return prefix, update_proxy, timeout
 
 
-def _github_update_get(url: str, *, token: str = "", timeout: int | None = None,
+def _update_request_options(update_proxy: str):
+    """requests kwargs for the update proxy; SOCKS uses the same local relay as account routes."""
+    if not update_proxy:
+        return nullcontext({})
+    try:
+        parsed = parse_proxy_setting(update_proxy)
+    except ValueError:
+        return nullcontext({"proxies": {"http": update_proxy, "https": update_proxy}})
+    return request_proxy_context(parsed)
+
+
+def _github_update_get(url: str, *, timeout: int | None = None,
                        headers: dict | None = None, params: dict | None = None):
-    """Fetch a GitHub update URL with optional updater-only proxy or mirror prefix (with direct fallback)."""
+    """GET an update URL through the optional mirror/proxy, falling back to direct."""
     import requests
-    prefix, update_proxy, default_timeout = _github_update_transport(token=token)
+    prefix, update_proxy, default_timeout = _github_update_transport()
     req_timeout = timeout if timeout is not None else default_timeout
-    base_kw: dict[str, Any] = {"timeout": req_timeout}
-    if params is not None:
-        base_kw["params"] = params
-    if update_proxy:
-        base_kw["proxies"] = {"http": update_proxy, "https": update_proxy}
-    if prefix:
-        mirror_headers = dict(headers or {})
-        if not (
-            _read_env_key("MUSE2API_GITHUB_PROXY_ALLOW_TOKEN") == "1"
-            or _read_env_key("GITHUB_PROXY_ALLOW_TOKEN") == "1"
-        ):
-            mirror_headers.pop("Authorization", None)
-        mirror_kw = dict(base_kw)
-        if mirror_headers:
-            mirror_kw["headers"] = mirror_headers
-        try:
-            resp = requests.get(f"{prefix}/{url}", **mirror_kw)
-            if getattr(resp, "status_code", 200) < 400:
-                return resp
-        except Exception:
-            pass
-    direct_kw = dict(base_kw)
-    if headers is not None:
-        direct_kw["headers"] = headers
-    return requests.get(url, **direct_kw)
+    with _update_request_options(update_proxy) as proxy_options:
+        base_kw: dict[str, Any] = {"timeout": req_timeout, **proxy_options}
+        if params is not None:
+            base_kw["params"] = params
+        if prefix:
+            mirror_kw = dict(base_kw)
+            if headers is not None:
+                mirror_kw["headers"] = headers
+            try:
+                resp = requests.get(f"{prefix}/{url}", **mirror_kw)
+                if getattr(resp, "status_code", 200) < 400:
+                    return resp
+            except Exception:
+                pass
+        direct_kw = dict(base_kw)
+        if headers is not None:
+            direct_kw["headers"] = headers
+        return requests.get(url, **direct_kw)
 
 
 def _read_local_version() -> dict:
@@ -3638,21 +4439,76 @@ def _git(args: list[str], timeout: int = 30):
     )
 
 
-def _ensure_git_repo(token: str = ""):
-    """确保 BASE_DIR 已初始化为绑定 czg86389-hub/muse2api 的 Git 仓库。"""
+def _git_update_opts(prefix: str = "", update_proxy: str = "") -> list[str]:
+    opts: list[str] = []
+    if update_proxy:
+        opts.extend(["-c", f"http.proxy={update_proxy}", "-c", f"https.proxy={update_proxy}"])
+    if prefix:
+        opts.extend(["-c", f"url.{prefix}/https://github.com/.insteadOf=https://github.com/"])
+    return opts
+
+
+@contextmanager
+def _git_update_route(prefix: str = "", update_proxy: str = ""):
+    """git options for one network attempt; authenticated/SOCKS proxies go through a loopback relay.
+
+    libcurl does not reliably answer a proxy 407 challenge with credentials embedded in http.proxy,
+    so for any proxy with credentials (or SOCKS) start the same short-lived HTTPProxyRelay used by
+    account routes, hand git only its loopback URL, and close it right after the git call.
+    """
+    relay = None
+    actual_proxy = update_proxy
+    if update_proxy:
+        try:
+            parsed = parse_proxy_setting(update_proxy)
+            if parsed and (parsed.get("username") or parsed.get("password")
+                           or parsed["server"].startswith(("socks5://", "socks5h://"))):
+                relay = HTTPProxyRelay(parsed)
+                actual_proxy = relay.url
+        except Exception:
+            relay = None
+    try:
+        yield _git_update_opts(prefix, actual_proxy)
+    finally:
+        if relay is not None:
+            relay.close()
+
+
+def _ensure_fork_origin():
+    """Only ever point origin at the user's fork. Never embed credentials in the URL,
+    never impersonate the original author with git user.name/email."""
     git_dir = os.path.join(BASE_DIR, ".git")
-    remote_url = f"https://x-access-token:{token}@github.com/{REPO_SLUG}.git" if token else f"{REPO_URL}.git"
     if not os.path.isdir(git_dir):
-        _git(["init", "-b", "main"])
-        _git(["remote", "add", "origin", remote_url])
+        raise RuntimeError("not a git checkout")
+    res = _git(["remote", "get-url", "origin"])
+    if res.returncode != 0:
+        _git(["remote", "add", "origin", REPO_CLONE_URL]).check_returncode()
     else:
-        _git(["remote", "set-url", "origin", remote_url])
-    _git(["config", "user.name", "czg86389-hub"])
-    _git(["config", "user.email", "czg86389-hub@users.noreply.github.com"])
+        _git(["remote", "set-url", "origin", REPO_CLONE_URL]).check_returncode()
+
+
+def _resolve_fork_head() -> str:
+    """Read the Fork branch head with git ls-remote (no GitHub API rate limit, no credentials)."""
+    prefix, update_proxy, _ = _github_update_transport()
+    prefixes = [prefix, ""] if prefix else [""]
+    for pfx in prefixes:
+        try:
+            with _git_update_route(pfx, update_proxy) as opts:
+                res = _git([*opts, "ls-remote", REPO_CLONE_URL, f"refs/heads/{REPO_REF}"], timeout=25)
+        except Exception:
+            continue
+        if res.returncode != 0:
+            continue
+        for line in (res.stdout or "").splitlines():
+            parts = line.split()
+            if (len(parts) >= 2 and parts[1] == f"refs/heads/{REPO_REF}"
+                    and re.fullmatch(r"[0-9a-f]{40}", parts[0])):
+                return parts[0]
+    raise RuntimeError("fork head unavailable")
 
 
 def _check_update_sync(force: bool = False, _auto_upgrade: bool = False) -> dict:
-    """A check is read-only. Report installed files and remote state separately."""
+    """Read-only check against PLFENG/muse2api. Never mutates code or git config."""
     now = time.time()
     if not force and _UPDATE_CACHE["data"] and now - _UPDATE_CACHE["ts"] < 90:
         return _UPDATE_CACHE["data"]
@@ -3666,144 +4522,115 @@ def _check_update_sync(force: bool = False, _auto_upgrade: bool = False) -> dict
         if result.returncode == 0:
             local_sha = result.stdout.strip()
     if not local_sha and os.path.isfile(_installed_sha_file()):
-        with open(_installed_sha_file()) as f:
-            local_sha = f.read().strip()
+        try:
+            with open(_installed_sha_file(), encoding="utf-8") as f:
+                local_sha = f.read().strip()
+        except OSError:
+            pass
     local_sha = local_sha[:7]
     local_dirty = False
     if has_git:
-        changed = _git(["status", "--porcelain", "--", *TRACKED_REPO_PATHS])
-        local_dirty = changed.returncode == 0 and bool(changed.stdout.strip())
-    remote_version, remote_sha, remote_commit, remote_msg, remote_time = "", "", "", "", ""
-    commits, highlights, highlights_en, errors = [], [], [], []
-    headers = {"Accept": "application/vnd.github+json", "User-Agent": "muse2api-updater"}
-    token = _read_env_key("GITHUB_TOKEN")
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
+        try:
+            changed = _git(["status", "--porcelain", "--", *TRACKED_REPO_PATHS])
+            local_dirty = changed.returncode == 0 and bool(changed.stdout.strip())
+        except Exception:
+            local_dirty = False
+    remote_version, remote_sha, remote_commit = "", "", ""
+    highlights, highlights_en, errors = [], [], []
     try:
-        response = _github_update_get(
-            f"https://api.github.com/repos/{REPO_SLUG}/commits",
-            token=token, params={"sha": REPO_REF, "per_page": 5}, headers=headers)
-        response.raise_for_status()
-        raw_commits = response.json()
-        remote_commit = raw_commits[0]["sha"] if raw_commits else ""
-        for commit in raw_commits:
-            info = commit.get("commit") or {}
-            commits.append({"sha": commit["sha"][:7], "message": info.get("message", "").split("\n")[0],
-                            "date": (info.get("committer") or {}).get("date", ""),
-                            "url": commit.get("html_url") or REPO_URL})
-        if commits:
-            remote_sha, remote_msg, remote_time = (commits[0][k] for k in ("sha", "message", "date"))
+        remote_commit = _resolve_fork_head()
+        remote_sha = remote_commit[:7]
     except Exception:
-        errors.append("远端提交读取失败")
-    # Pin release notes and version to the same commit as the reported remote SHA.
-    try:
-        response = _github_update_get(
-            f"https://raw.githubusercontent.com/{REPO_SLUG}/{quote(remote_commit or REPO_REF, safe='')}/version.json",
-            token=token)
-        response.raise_for_status()
-        remote = response.json()
-        remote_version = str(remote.get("version") or "")
-        highlights = list(remote.get("highlights") or [])
-        highlights_en = list(remote.get("highlights_en") or [])
-    except Exception:
-        errors.append("远端版本文件读取失败")
+        errors.append("Fork 远端提交读取失败")
+    if remote_commit:
+        try:
+            response = _github_update_get(
+                f"https://raw.githubusercontent.com/{FORK_SLUG}/{quote(remote_commit, safe='')}/version.json"
+            )
+            response.raise_for_status()
+            remote = response.json()
+            remote_version = str(remote.get("version") or "")
+            highlights = list(remote.get("highlights") or [])
+            highlights_en = list(remote.get("highlights_en") or [])
+        except Exception:
+            errors.append("Fork 版本文件读取失败")
     verified = bool(local_sha and remote_sha and remote_version)
     has_update = bool((local_sha and remote_sha and local_sha != remote_sha) or
                       (remote_version and local_version != remote_version))
-    data = {"repo_url": REPO_URL, "repo_ref": REPO_REF, "has_git": has_git,
+    data = {"repo_url": REPO_URL, "repo_slug": FORK_SLUG, "repo_ref": REPO_REF, "has_git": has_git,
             "local_version": local_version, "local_sha": local_sha,
             "remote_version": remote_version, "remote_sha": remote_sha, "remote_commit": remote_commit,
-            "remote_msg": remote_msg, "remote_time": remote_time,
+            "remote_msg": "", "remote_time": "",
             "has_update": has_update, "up_to_date": (not has_update and not local_dirty) if verified else None,
             "local_dirty": local_dirty,
             "check_error": "; ".join(errors), "managed_deployment": MANAGED_DEPLOYMENT,
             "highlights": highlights, "highlights_en": highlights_en,
-            "recent_commits": commits, "checked_at": int(now)}
+            "recent_commits": [], "checked_at": int(now)}
     _UPDATE_CACHE.update(ts=now, data=data)
     return data
 
 
 def _upgrade_from_github_sync() -> dict:
-    """Explicit upgrades pin one verified remote commit and preserve deployment data."""
+    """Explicit fast-forward upgrade from the user's fork only; never overwrites local edits."""
     if MANAGED_DEPLOYMENT:
-        raise HTTPException(409, "此实例通过镜像部署，请从配置的仓库分支构建并更新容器")
+        raise HTTPException(409, "此实例通过镜像部署，请从 PLFENG/muse2api 的配置分支构建并更新容器")
     if GEN_LOCK.locked() or any(t.get("status") in ("queued", "processing") for t in store.tasks.values()):
         raise HTTPException(409, "仍有任务排队或运行，请等待任务完成后更新")
-    import tarfile
-    target = _check_update_sync(force=True, _auto_upgrade=False).get("remote_commit", "")
+    status = _check_update_sync(force=True)
+    target = str(status.get("remote_commit") or "")
     if not re.fullmatch(r"[0-9a-f]{40}", target):
-        raise HTTPException(502, "无法确认远端目标提交，未执行更新")
-    token = _read_env_key("GITHUB_TOKEN")
-    prefix, update_proxy, _ = _github_update_transport(token=token)
-    upgraded_via = ""
+        raise HTTPException(502, "无法确认 Fork 远端目标提交，未执行更新")
+    if not status.get("has_git"):
+        raise HTTPException(409, "当前目录不是 Git 检出目录，无法从 Fork 自动更新")
+    if status.get("local_dirty"):
+        raise HTTPException(409, "本地有未提交的改动，已拒绝自动更新；请先提交并推送到你的 Fork 仓库")
+    if not status.get("has_update"):
+        return {"ok": True, "via": "none", "installed_sha": target,
+                "message": f"已是最新版本 {status.get('local_version')} ({target[:7]})", "status": status}
+    prefix, update_proxy, _ = _github_update_transport()
     try:
-        _ensure_git_repo(token)
-        fetch_opts: list[str] = []
-        if update_proxy:
-            fetch_opts.extend(["-c", f"http.proxy={update_proxy}", "-c", f"https.proxy={update_proxy}"])
-        if prefix:
-            fetch_opts.extend(["-c", f"url.{prefix}/https://github.com/.insteadOf=https://github.com/"])
-        fetch_res = _git([*fetch_opts, "fetch", "origin", REPO_REF], timeout=45)
-        if fetch_res.returncode != 0 and prefix:
-            # Mirror git smart-HTTP failed; retry direct origin once before falling back to tarball.
-            direct_opts = ["-c", f"http.proxy={update_proxy}", "-c", f"https.proxy={update_proxy}"] if update_proxy else []
-            fetch_res = _git([*direct_opts, "fetch", "origin", REPO_REF], timeout=45)
-        fetch_res.check_returncode()
-        for command in (["checkout", "-f", target, "--", "."],
-                        ["reset", "--mixed", target]):
-            result = _git(command, timeout=45)
-            result.check_returncode()
-        upgraded_via = "git"
+        _ensure_fork_origin()
+        with _git_update_route(prefix, update_proxy) as opts:
+            fetch = _git([*opts, "fetch", "origin", REPO_REF], timeout=60)
+        if fetch.returncode != 0 and prefix:
+            # 镜像站失败时仅回退直连你的 Fork 一次；不使用任何令牌。
+            with _git_update_route("", update_proxy) as opts:
+                fetch = _git([*opts, "fetch", "origin", REPO_REF], timeout=60)
+        fetch.check_returncode()
+        head = _git(["rev-parse", "FETCH_HEAD"])
+        head.check_returncode()
+        fetched = head.stdout.strip().split()[0] if head.stdout.strip() else ""
+        if fetched != target:
+            raise HTTPException(409, "Fork 远端在检查期间发生变化，请重新检查更新")
+        merge = _git(["merge", "--ff-only", "FETCH_HEAD"], timeout=60)
+        if merge.returncode != 0:
+            raise HTTPException(409, "无法快进到 Fork 最新提交（本地分支可能已分叉），请手动处理 Git 分支后重试")
+    except HTTPException:
+        raise
     except Exception as exc:
-        log.warning("Git 更新未完成，尝试固定提交归档 (%s)", type(exc).__name__)
-    if not upgraded_via:
-        response = _github_update_get(
-            f"https://codeload.github.com/{REPO_SLUG}/tar.gz/{target}",
-            token=token, timeout=60)
-        if response.status_code != 200:
-            raise HTTPException(502, f"下载更新包失败 (HTTP {response.status_code})")
-        with tarfile.open(fileobj=io.BytesIO(response.content), mode="r:gz") as archive:
-            for member in archive.getmembers():
-                parts = member.name.split("/", 1)
-                if len(parts) < 2 or not parts[1]:
-                    continue
-                rel = parts[1].replace("\\", "/")
-                if rel.startswith("/") or ".." in rel.split("/") or rel == ".env" or rel.startswith("data/") or rel.startswith(".git/"):
-                    continue
-                path = os.path.join(BASE_DIR, rel)
-                if member.isdir():
-                    os.makedirs(path, exist_ok=True)
-                elif member.isfile():
-                    os.makedirs(os.path.dirname(path), exist_ok=True)
-                    with archive.extractfile(member) as source, open(path, "wb") as out:
-                        out.write(source.read())
-        upgraded_via = "tarball"
-    # Record what was installed, never a newer remote HEAD observed after the download.
-    with open(_installed_sha_file(), "w") as f:
-        f.write(target)
+        log.warning("Fork 自动更新失败: %s", type(exc).__name__)
+        raise HTTPException(502, f"从你的 Fork 仓库更新失败（{type(exc).__name__}），代码未改动") from None
     _UPDATE_CACHE["ts"] = 0.0
-    status = _check_update_sync(force=True, _auto_upgrade=False)
-    status["local_sha"] = target[:7]
-    status["has_update"] = bool(status.get("remote_sha") and status["remote_sha"] != target[:7])
-    status["up_to_date"] = not status["has_update"] if status.get("remote_sha") else None
-    return {"ok": True, "via": upgraded_via, "installed_sha": target,
-            "message": f"已安装版本 {_read_local_version().get('version')} ({target[:7]})", "status": status}
+    fresh = _check_update_sync(force=True)
+    fresh["local_sha"] = target[:7]
+    return {"ok": True, "via": "git", "installed_sha": target,
+            "message": f"已从 {FORK_SLUG} 更新到 {fresh.get('local_version')} ({target[:7]})", "status": fresh}
 
 
 @app.get("/admin/update/check")
 @app.get("/admin/repo/status")
-async def admin_check_update(force: bool = False):
-    """供所有已部署节点实时检测 GitHub 官方仓库是否有新版本更新。"""
+async def admin_check_update(force: bool = False, _=Depends(auth)):
+    """只读检查我的 Fork 仓库（PLFENG/muse2api）是否有新版本；不自动下载或重启。"""
     return await asyncio.to_thread(_check_update_sync, force)
 
 
 @app.post("/admin/update/upgrade")
 @app.post("/admin/repo/pull")
 async def admin_upgrade_now(payload: dict = Body(default={}), _=Depends(auth)):
-    """一键从 GitHub 官方仓库拉取最新更新并自动平滑重启服务。"""
+    """显式从我的 Fork 仓库快进更新（拒绝覆盖本地未提交修改），可选平滑重启。"""
     res = await asyncio.to_thread(_upgrade_from_github_sync)
     restart = payload.get("restart", True) if isinstance(payload, dict) else True
-    if restart:
+    if restart and res.get("via") == "git":
         def _delayed_restart():
             time.sleep(0.5)
             try:
@@ -3813,46 +4640,6 @@ async def admin_upgrade_now(payload: dict = Body(default={}), _=Depends(auth)):
             os._exit(0)
         threading.Thread(target=_delayed_restart, daemon=True).start()
     return res
-
-
-@app.post("/admin/repo/push")
-async def admin_repo_push(payload: dict = Body(default={}), _=Depends(auth)):
-    """维护者专用：将当前节点核心代码推送到 GitHub 仓库（自动过滤 .env 与 data 目录）。"""
-    msg = (payload.get("message") or "").strip() or f"chore: sync update ({time.strftime('%Y-%m-%d %H:%M:%S')})"
-    new_token = (payload.get("github_token") or "").strip()
-    if new_token:
-        _persist_env("GITHUB_TOKEN", new_token)
-        os.environ["GITHUB_TOKEN"] = new_token
-    token = new_token or _read_env_key("GITHUB_TOKEN")
-
-    def _do_push():
-        _ensure_git_repo(token)
-        existing_paths = [p for p in TRACKED_REPO_PATHS if os.path.exists(os.path.join(BASE_DIR, p))]
-        _git(["add", "--", *existing_paths])
-        st = _git(["status", "--porcelain", "--", *existing_paths])
-        committed = False
-        if st.stdout.strip():
-            c_res = _git(["commit", "-m", msg])
-            if c_res.returncode != 0:
-                err_c = re.sub(r"x-access-token:[^@\s]+@", "x-access-token:***@",
-                               (c_res.stderr or c_res.stdout or "").strip())
-                raise HTTPException(500, f"Git commit 失败: {err_c[:300]}")
-            committed = True
-        p_res = _git(["push", "origin", "HEAD:main"], timeout=60)
-        if p_res.returncode != 0:
-            err = re.sub(r"x-access-token:[^@\s]+@", "x-access-token:***@",
-                         (p_res.stderr or p_res.stdout or "").strip())
-            raise HTTPException(500, f"Git push 失败: {err[:300]}")
-        _UPDATE_CACHE["ts"] = 0.0
-        status = _check_update_sync(force=True)
-        return {
-            "ok": True,
-            "committed": committed,
-            "message": "已成功提交并推送到 GitHub 仓库",
-            "status": status,
-        }
-
-    return await asyncio.to_thread(_do_push)
 
 
 @app.on_event("startup")

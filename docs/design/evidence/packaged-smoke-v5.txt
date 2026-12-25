@@ -1,0 +1,16 @@
+packaged info: {"isPackaged":true,"backendState":"running","owned":true,"base":"http://127.0.0.1:18610","root":"E:\\muse2api-an\\desktop\\release\\win-unpacked\\resources\\backend","appVersion":"1.0.0"}
+health: {"status":"ok","time":1798164348}
+status HTTP 200 accounts 2 browser_running false
+media HTTP 200 count 0
+backend pill: 后端在线
+captured E:\muse2api-an\docs\design\screenshots\packaged-01-overview-1440.png
+packaged accounts expiry: {"expected":[{"id":"900d7c0c7ba5","sessDaysLeft":29.4,"leaseDaysLeft":1.44,"expectedSessionBadge":"剩 30 天","quota":{"raw":"免费版\n周限额重置时间:12月29日\n已使用 0%\n额外的使用额度\n从不过期\n已使用 0%(剩余 10 亿个词元)\n升级","weekly_used_pct":0,"found":true,"checked_at":1798112844,"plan":"免费版","weekly_reset":"12月29日","extra_used_pct":0,"extra_left":"剩余 10 亿个词元","extra_expires":"never","weekly_remaining_pct":100}},{"id":"768301c24b85","sessDaysLeft":29.4,"leaseDaysLeft":1.41,"expectedSessionBadge":"剩 30 天","quota":{"raw":"免费版\n周限额重置时间:12月29日\n已使用 0%\n额外的使用额度\n从不过期\n已使用 0%(剩余 10 亿个词元)\n升级","weekly_used_pct":0,"found":true,"checked_at":1798113138,"plan":"免费版","weekly_reset":"12月29日","extra_used_pct":0,"extra_left":"剩余 10 亿个词元","extra_expires":"never","weekly_remaining_pct":100}}],"rows":[{"session":"剩 30 天","detail":"登录会话至 01/23 19:46 · 免密✓自动续","lease":"工作区租约 剩 1.44 天 · 自动续租","quotaPlan":"免费版","quotaUsed":"已用 0%","quotaRemaining":"周剩余 100% · 12月29日重置","quotaExtra":"额外额度剩余 10 亿个词元 · 已用 0% · 从不过期","quotaChecked":"实时读取于 14 小时前","quotaCell":"免费版已用 0%周剩余 100% · 12月29日重置额外额度剩余 10 亿个词元 · 已用 0% · 从不过期实时读取于 14 小时前本地24h视频 0"},{"session":"剩 30 天","detail":"登录会话至 01/23 19:48 · 免密✓自动续","lease":"工作区租约 剩 1.41 天 · 自动续租","quotaPlan":"免费版","quotaUsed":"已用 0%","quotaRemaining":"周剩余 100% · 12月29日重置","quotaExtra":"额外额度剩余 10 亿个词元 · 已用 0% · 从不过期","quotaChecked":"实时读取于 14 小时前","quotaCell":"免费版已用 0%周剩余 100% · 12月29日重置额外额度剩余 10 亿个词元 · 已用 0% · 从不过期实时读取于 14 小时前本地24h视频 0"}]}
+captured E:\muse2api-an\docs\design\screenshots\packaged-03-accounts-expiry-1440.png
+packaged canvas: {"name":"灵感流水线","navLabel":"创作画布","oldNav":false,"nodes":["chat","prompt","image","video"],"edges":3,"zoom":"88%","libraryItems":["文本提示","图片素材","对话模型","图像生成","视频生成","输出预览"],"labels":[],"bridge":"function","exportBridge":"function","hasExport":true,"hasUndo":true,"hasRedo":true,"undoDisabled":true,"library":{"x":228,"right":468,"y":102},"stage":{"x":468,"right":1440,"y":102},"runDisabled":false}
+packaged canvas bridge: media:data-url rejects non-media path -> {"ok":false,"error":"已拦截：只允许读取本机媒体库中的图片"}
+packaged canvas bridge: workflow:export rejects empty content before any dialog -> {"ok":false,"error":"没有可导出的工作流内容"}
+packaged backend: image edit size=auto validates reference dimensions before any task -> {"status":400,"detail":"无法读取参考图尺寸，不能保持原图尺寸；请改用固定画幅比例，或上传 JPEG/PNG/WebP/GIF/BMP 参考图"}
+captured E:\muse2api-an\docs\design\screenshots\packaged-02-canvas-1440.png
+packaged canvas: docked library, v2 toolbar (undo/redo/import/export), four-node workflow and both new IPC bridges — PASS
+packaged renderer errors: none
+packaged backend stopped after exit: true

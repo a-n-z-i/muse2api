@@ -93,6 +93,25 @@ class QuotaLocalizationTests(unittest.TestCase):
         self.fields("101% used", found=False)
         self.fields("100% used", found=True, weekly_used_pct=100)
 
+    def test_real_muse_zh_cn_settings_panel(self):
+        # Verbatim innerText observed 2026-12-25 from muse.ai Settings → 通用 → 使用情况 on a real account.
+        text = ("设置\n通用\n浏览器\n连接器\n钱包\n安全存储\n权限\n消息渠道\n设备\n数据控制\n声音和虚拟形象\n帮助与支持\n法律信息\n退出\n"
+                "通用\nMeta 账户\n密码、安全、个人详情\n使用情况\n免费版\n周限额重置时间:12月29日\n已使用 0%\n"
+                "额外的使用额度\n从不过期\n已使用 0%(剩余 10 亿个词元)\n升级")
+        result = self.fields(text, found=True, plan="免费版", weekly_reset="12月29日",
+                             weekly_used_pct=0, weekly_remaining_pct=100,
+                             extra_used_pct=0, extra_expires="never",
+                             extra_left="剩余 10 亿个词元")
+        self.assertIs(type(result["weekly_used_pct"]), int)
+        self.assertNotIn("Meta 账户", result["raw"])
+        self.assertNotIn("安全存储", result["raw"])
+        # Other values must parse from the same real layout, not only the zero fixture.
+        changed = text.replace("已使用 0%\n", "已使用 37.5%\n").replace("已使用 0%(剩余 10 亿个词元)", "已使用 25%(剩余 8 亿个词元)")
+        self.fields(changed, found=True, plan="免费版", weekly_used_pct=37.5, weekly_remaining_pct=62.5,
+                    extra_used_pct=25, extra_left="剩余 8 亿个词元")
+        traditional = text.replace("使用情况", "使用狀況").replace("免费版", "免費版").replace("周限额重置时间", "週限額重設時間").replace("额外的使用额度", "額外的使用額度").replace("从不过期", "從不過期")
+        self.fields(traditional, found=True, plan="免費版", weekly_reset="12月29日", extra_expires="never", weekly_remaining_pct=100)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

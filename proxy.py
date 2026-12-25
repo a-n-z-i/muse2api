@@ -53,6 +53,60 @@ def public_proxy(proxy: dict | None) -> dict | None:
             "has_password": bool(proxy.get("password"))}
 
 
+def parse_proxy_setting(value: str | None) -> dict | None:
+    """Parse the user-level proxy setting (URL or bare host:port) into a route dict.
+
+    Bare addresses such as ``127.0.0.1:7897`` default to HTTP, which also covers
+    Clash/Mihomo mixed ports. HTTP, SOCKS5 and SOCKS5h are accepted.
+    """
+    text = value or ""
+    if any(ord(c) < 32 for c in text):
+        raise ValueError("全局代理地址不能包含换行或控制字符")
+    raw = text.strip()
+    if not raw:
+        return None
+    if len(raw) > 2048 or any(c.isspace() or ord(c) < 32 for c in raw):
+        raise ValueError("全局代理地址格式无效")
+    if "://" not in raw:
+        raw = "http://" + raw
+    try:
+        parsed = urlsplit(raw)
+        if parsed.scheme not in ("http", "socks5", "socks5h"):
+            raise ValueError("全局代理仅支持 http://、socks5:// 或 socks5h://")
+        if parsed.query or parsed.fragment or parsed.path not in ("", "/"):
+            raise ValueError("代理地址只填写协议、主机、端口和可选认证信息，不要带路径或参数")
+        username = unquote(parsed.username or "", errors="strict")
+        password = unquote(parsed.password or "", errors="strict")
+        if ":" in username or any(ord(c) < 32 for c in username + password):
+            raise ValueError("代理用户名不能包含冒号或控制字符")
+        for label, credential in (("用户名", username), ("密码", password)):
+            try:
+                credential.encode("latin-1")
+            except UnicodeError:
+                raise ValueError(f"代理{label}仅支持 Latin-1 字符") from None
+        origin = parsed._replace(netloc=parsed.netloc.rsplit("@", 1)[-1]).geturl()
+        server = normalize_server(origin)
+    except ValueError as exc:
+        if str(exc).startswith("全局代理") or str(exc).startswith("代理"):
+            raise
+        raise ValueError("代理地址格式无效；示例：127.0.0.1:7897 或 socks5://127.0.0.1:1080") from None
+    except UnicodeError:
+        raise ValueError("代理地址中的认证信息编码无效") from None
+    return {"server": server, "username": username, "password": password}
+
+
+def format_proxy_setting(proxy: dict | None) -> str:
+    """Canonical URL for .env / git / Electron; never writes bare credentials elsewhere."""
+    if not proxy:
+        return ""
+    parsed = urlsplit(proxy["server"])
+    auth = ""
+    if proxy.get("username") or proxy.get("password"):
+        auth = (quote(proxy.get("username", ""), safe="") + ":"
+                + quote(proxy.get("password", ""), safe="") + "@")
+    return f"{parsed.scheme}://{auth}{parsed.netloc}"
+
+
 def request_proxies(proxy: dict | None) -> dict:
     if not proxy:
         return {}

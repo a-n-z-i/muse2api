@@ -1,0 +1,24 @@
+2026-12-25 12:01:10,545 [INFO] muse2api: 【图像任务】task_163e8a5163c24a8bacc6 已受理：类型=文生图 张数=3 请求尺寸=16:9 输出分辨率=3K 目标尺寸=3072x1728 (tier) 参考图=[无] 纯净输出=开 用户提示词=13 字
+2026-12-25 12:01:11,026 [INFO] muse2api: 【图像任务】task_163e8a5163c24a8bacc6 批量进度 1/3：第 1 张完成 实际输出=3072x1728 尺寸策略=exact 上游原图=960x600 账号=acc-1
+2026-12-25 12:01:11,459 [INFO] muse2api: 【图像任务】task_163e8a5163c24a8bacc6 批量进度 2/3：第 2 张完成 实际输出=3072x1728 尺寸策略=exact 上游原图=960x600 账号=acc-2
+2026-12-25 12:01:11,876 [INFO] muse2api: 【图像任务】task_163e8a5163c24a8bacc6 批量进度 3/3：第 3 张完成 实际输出=3072x1728 尺寸策略=exact 上游原图=960x600 账号=acc-3
+2026-12-25 12:01:11,876 [INFO] muse2api: 【图像任务】task_163e8a5163c24a8bacc6 批量结束：成功 3/3 张，失败 0 张
+PASS: text-to-image n=3 → one parent task, 3 sequential generations, 3 distinct 3072x1728 files + receipts, progress100/count3
+2026-12-25 12:01:11,917 [INFO] muse2api: 【图像任务】task_0b17840788a34d69b01d 已受理：类型=参考图生图/编辑 张数=2 请求尺寸=auto 输出分辨率=3K 目标尺寸=3072x2048 (tier_ref) 参考图=[480x320] 纯净输出=关 用户提示词=18 字
+2026-12-25 12:01:12,362 [INFO] muse2api: 【图像任务】task_0b17840788a34d69b01d 批量进度 1/2：第 1 张完成 实际输出=3072x2048 尺寸策略=exact 上游原图=960x600 账号=acc-1
+2026-12-25 12:01:12,792 [INFO] muse2api: 【图像任务】task_0b17840788a34d69b01d 批量进度 2/2：第 2 张完成 实际输出=3072x2048 尺寸策略=exact 上游原图=960x600 账号=acc-2
+2026-12-25 12:01:12,792 [INFO] muse2api: 【图像任务】task_0b17840788a34d69b01d 批量结束：成功 2/2 张，失败 0 张
+PASS: image edit n=2 → same reference sent to each variant, both delivered at 3072x2048 with upstream metadata
+2026-12-25 12:01:12,831 [INFO] muse2api: 【图像任务】task_c8de4572fc9d4c4598f4 已受理：类型=文生图 张数=3 请求尺寸=640x480 输出分辨率=未指定 目标尺寸=640x480 (exact) 参考图=[无] 纯净输出=开 用户提示词=15 字
+2026-12-25 12:01:12,921 [INFO] muse2api: 【图像任务】task_c8de4572fc9d4c4598f4 批量进度 1/3：第 1 张完成 实际输出=640x480 尺寸策略=exact 上游原图=960x600 账号=acc-1
+2026-12-25 12:01:12,924 [WARNING] muse2api: 【图像任务】task_c8de4572fc9d4c4598f4 批量第 2/3 张失败，停止剩余项以避免重复消耗：fixture failure on image 2
+2026-12-25 12:01:12,926 [INFO] muse2api: 【图像任务】task_c8de4572fc9d4c4598f4 批量结束：成功 1/3 张，失败 1 张
+PASS: partial batch keeps completed image, reports failed index/message, stops remaining items (2 calls for n=3)
+2026-12-25 12:01:12,926 [INFO] muse2api: 【图像任务】task_714453af19af47bd91fa 已受理：类型=文生图 张数=2 请求尺寸=64x64 输出分辨率=未指定 目标尺寸=64x64 (exact) 参考图=[无] 纯净输出=开 用户提示词=16 字
+2026-12-25 12:01:12,926 [WARNING] muse2api: 【图像任务】task_714453af19af47bd91fa 批量第 1/2 张失败，停止剩余项以避免重复消耗：fixture failure on image 1
+PASS: all-failed batch terminates as failed with clear error and no image receipt
+2026-12-25 12:01:13,010 [INFO] muse2api: 【图像任务】同步批量 1/2 完成：输出=320x240 策略=exact
+2026-12-25 12:01:13,076 [INFO] muse2api: 【图像任务】同步批量 2/2 完成：输出=320x240 策略=exact
+PASS: synchronous /v1/images/generations n=2 returns two distinct data[] items
+PASS: n outside 1..8 / non-integer rejected at validation (async tasks 422, manual edits 400) with zero generation calls
+IMAGE BATCH GENERATION REGRESSION PASS

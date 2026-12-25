@@ -27,22 +27,24 @@ def response(data):
 def remote(url,**kwargs):
     if 'raw.githubusercontent' in url:
         return response({'version':'1.6.11','highlights':['fixture'],'highlights_en':['fixture']})
-    return response([{'sha':COMMIT,'commit':{'message':'fixture','committer':{'date':'2026-11-15'}},
-                      'html_url':'https://example.invalid/commit'}])
+    raise AssertionError('only fork version metadata should be fetched, got '+url)
 
 class ReleaseIntegrationTests(unittest.TestCase):
     def test_remote_metadata_is_bound_to_the_reported_commit(self):
         seen=[]
         def get(url,**kw):seen.append(url);return remote(url,**kw)
-        with patch('requests.get',side_effect=get),patch.object(app,'_read_local_version',return_value={'version':'1.6.10'}),patch.dict(os.environ,{'MUSE2API_BUILD_SHA':'a'*40}):
+        with patch('requests.get',side_effect=get),patch.object(app,'_resolve_fork_head',return_value=COMMIT), \
+             patch.object(app,'_read_local_version',return_value={'version':'1.6.10'}),patch.dict(os.environ,{'MUSE2API_BUILD_SHA':'a'*40}):
             data=app._check_update_sync(force=True)
         self.assertEqual(data['local_version'],'1.6.10')
         self.assertEqual(data['remote_commit'],COMMIT)
         self.assertTrue(any('/'+COMMIT+'/version.json' in url for url in seen),seen)
+        self.assertTrue(all('PLFENG/muse2api' in url for url in seen),seen)
 
     def test_git_worktree_reports_its_real_commit(self):
         expected=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()[:7]
-        with patch('requests.get',side_effect=remote),patch.dict(os.environ,{'MUSE2API_BUILD_SHA':''}):
+        with patch('requests.get',side_effect=remote),patch.object(app,'_resolve_fork_head',return_value='c'*40), \
+             patch.dict(os.environ,{'MUSE2API_BUILD_SHA':''}):
             data=app._check_update_sync(force=True)
         self.assertTrue(data['has_git'])
         self.assertEqual(data['local_sha'],expected)
@@ -111,9 +113,9 @@ class ReleaseIntegrationTests(unittest.TestCase):
             self.assertFalse(lock.locked());self.assertFalse(pool.busy_accounts)
 
     def test_active_tasks_reject_manual_upgrade_before_network(self):
-        with patch.object(app,'MANAGED_DEPLOYMENT',False),patch.object(app.store,'tasks',{'fixture':{'status':'queued'}}),patch('requests.get')as get:
+        with patch.object(app,'MANAGED_DEPLOYMENT',False),patch.object(app.store,'tasks',{'fixture':{'status':'queued'}}),patch.object(app,'_resolve_fork_head') as head:
             with self.assertRaises(app.HTTPException)as cm:app._upgrade_from_github_sync()
-        self.assertEqual(cm.exception.status_code,409);get.assert_not_called()
+        self.assertEqual(cm.exception.status_code,409);head.assert_not_called()
 
 if __name__=='__main__':
     unittest.main(verbosity=2)

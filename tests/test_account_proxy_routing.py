@@ -51,40 +51,29 @@ assert (acc["last_used"], acc["use_count"]) == before_use
 protected = {k: copy.deepcopy(acc.get(k)) for k in
              ("cookies", "cookies_exp", "ok", "expires_at", "last_keepalive", "synced_at")}
 seen = []
-def exit_request(session, url, **kwargs):
-    assert session.trust_env is False
-    assert url == "https://api.ipify.org?format=json"
-    assert kwargs["allow_redirects"] is False
-    assert "headers" not in kwargs and "cookies" not in kwargs
-    assert kwargs["proxies"]["https"].startswith("http://fixture:")
-    return SimpleNamespace(status_code=200, json=lambda: {"ip": "203.0.113.42"})
-
 def renew(cookies, expires=None, **kwargs):
     seen.append(copy.deepcopy(kwargs))
     assert kwargs["proxy"] == PROXY and kwargs["wake_vm"] is False
     return {"ok": True, "status": "assigned"}
-with patch("requests.Session.get", autospec=True, side_effect=exit_request), \
+with patch("requests.Session.get", side_effect=AssertionError("third-party IP echo must never be called")), \
      patch.object(app.engine, "renew_session_http", side_effect=renew):
     result = app.test_account_proxy(aid)
 assert result["ok"] and result["proxy_reachable"] and result["session_ok"]
-assert result["exit_ip"] == "203.0.113.42"
+assert result["exit_ip"] is None
 assert "secret-marker" not in json.dumps(result)
 assert all(acc.get(k) == value for k, value in protected.items())
 assert seen
 
-with patch("requests.Session.get", side_effect=requests.exceptions.ProxyError("secret-marker")), \
-     patch.object(app.engine, "renew_session_http") as renew_mock:
+with patch.object(app.engine, "renew_session_http", side_effect=app.MuseProxyError("secret-marker")):
     result = app.test_account_proxy(aid)
-assert not result["ok"] and result["session_ok"] is None
+assert not result["ok"] and not result["proxy_reachable"] and result["session_ok"] is None
 assert "secret-marker" not in json.dumps(result)
-renew_mock.assert_not_called()
 assert all(acc.get(k) == value for k, value in protected.items())
 
 for error in (app.MuseAuthError("fixture 401"),
               app.MuseGenerationError("fixture workspace unavailable"),
               app.MuseProxyError("fixture proxy authentication failed")):
-    with patch("requests.Session.get", autospec=True, side_effect=exit_request), \
-         patch.object(app.engine, "renew_session_http", side_effect=error):
+    with patch.object(app.engine, "renew_session_http", side_effect=error):
         failed = app.test_account_proxy(aid)
     assert failed["ok"] is False
     assert all(acc.get(k) == value for k, value in protected.items())

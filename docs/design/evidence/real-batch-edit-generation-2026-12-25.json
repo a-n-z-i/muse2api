@@ -1,0 +1,130 @@
+{
+ "submitted_at": "2026-12-25T11:58:45+08:00",
+ "request": {
+  "model": "muse-image-2.0",
+  "prompt": "把背景改成温暖的日落橙色，保留两只透明玻璃杯、清水与原有构图，分别呈现两种不同的日落光影氛围",
+  "size": "auto",
+  "resolution": "2K",
+  "clean_output": false,
+  "n": 2
+ },
+ "reference": {
+  "source_file": "C:\\Users\\Administrator\\AppData\\Roaming\\Muse2API Studio\\data\\media\\0f0c02f5f4984cdb841dc26856a2e825.webp",
+  "encoding_sent": "image/png;base64",
+  "source_format": null,
+  "width": 2048,
+  "height": 2048,
+  "sha256_first16": "ec98aea95bed6388"
+ },
+ "accepted": {
+  "http": 202,
+  "id": "task_c6be2b62488241f59f6d",
+  "task_id": "task_c6be2b62488241f59f6d",
+  "status": "queued",
+  "n": 2,
+  "progress": 0
+ },
+ "snapshots": [
+  {
+   "at": "2026-12-25T11:58:45+08:00",
+   "elapsed_s": 0.0,
+   "status": "processing",
+   "progress": 0,
+   "completed_count": 0,
+   "failed_count": 0,
+   "current_index": 0,
+   "skipped_count": 0,
+   "partial": null
+  },
+  {
+   "at": "2026-12-25T11:59:18+08:00",
+   "elapsed_s": 32.3,
+   "status": "processing",
+   "progress": 50,
+   "completed_count": 1,
+   "failed_count": 0,
+   "current_index": 1,
+   "skipped_count": 0,
+   "partial": null
+  },
+  {
+   "at": "2026-12-25T11:59:52+08:00",
+   "elapsed_s": 66.7,
+   "status": "completed",
+   "progress": 100,
+   "completed_count": 2,
+   "failed_count": 0,
+   "current_index": 1,
+   "skipped_count": 0,
+   "partial": false
+  }
+ ],
+ "task": {
+  "id": "task_c6be2b62488241f59f6d",
+  "status": "completed",
+  "progress": 100,
+  "n": 2,
+  "completed_count": 2,
+  "failed_count": 0,
+  "skipped_count": 0,
+  "partial": false,
+  "account": "900d7c0c7ba5",
+  "elapsed": 65.2,
+  "queue_elapsed": 0.0,
+  "total_elapsed": 65.2,
+  "failures": [],
+  "size": "auto",
+  "resolution": "2K"
+ },
+ "files": [
+  {
+   "filename": "1bbb5eceaff14c64b8a062189be4ef99.webp",
+   "size": 356918,
+   "kind": "image",
+   "url": "/v1/media/1bbb5eceaff14c64b8a062189be4ef99.webp",
+   "width": 2048,
+   "height": 2048,
+   "size_applied": "matched",
+   "size_target": "2048x2048",
+   "upstream_width": 2048,
+   "upstream_height": 2048,
+   "index": 0,
+   "account": "768301c24b85",
+   "file": {
+    "path": "C:\\Users\\Administrator\\AppData\\Roaming\\Muse2API Studio\\data\\media\\1bbb5eceaff14c64b8a062189be4ef99.webp",
+    "format": "WEBP",
+    "mode": "RGB",
+    "width": 2048,
+    "height": 2048,
+    "megapixels": 4.19,
+    "bytes": 356918,
+    "sha256_first16": "e45a9b0acefc58f1"
+   }
+  },
+  {
+   "filename": "5c9eba5d988f40c2b0470b21e5a853f1.webp",
+   "size": 291682,
+   "kind": "image",
+   "url": "/v1/media/5c9eba5d988f40c2b0470b21e5a853f1.webp",
+   "width": 2048,
+   "height": 2048,
+   "size_applied": "matched",
+   "size_target": "2048x2048",
+   "upstream_width": 2048,
+   "upstream_height": 2048,
+   "index": 1,
+   "account": "900d7c0c7ba5",
+   "file": {
+    "path": "C:\\Users\\Administrator\\AppData\\Roaming\\Muse2API Studio\\data\\media\\5c9eba5d988f40c2b0470b21e5a853f1.webp",
+    "format": "WEBP",
+    "mode": "RGB",
+    "width": 2048,
+    "height": 2048,
+    "megapixels": 4.19,
+    "bytes": 291682,
+    "sha256_first16": "927208d3493cd42e"
+   }
+  }
+ ],
+ "finished_at": "2026-12-25T11:59:52+08:00"
+}

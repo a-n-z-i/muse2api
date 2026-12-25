@@ -1,0 +1,158 @@
+{
+  "tested_at": "2026-12-25T05:30:39.540Z",
+  "purpose": "Real packaged desktop canvas end-to-end: local reference upload → 视频生视频 edit → 结尾续拍 extend (real Muse accounts, real quota)",
+  "guard": "throw-away Electron profile; real user canvas autosave untouched",
+  "reference": {
+    "path": "E:\\TMP\\v2v_ref_glasses.mp4",
+    "bytes": 57856,
+    "sha256": "663feeaa55b3aeb19dd7f859dca3e756d2a05c0ab8611997f7284609a0992598",
+    "probe": {
+      "duration_s": 5,
+      "video_codec": "h264 (High) (avc1 / 0x31637661)",
+      "width": 512,
+      "height": 512,
+      "fps": 24,
+      "has_audio": false,
+      "ffmpeg_probe": "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'E:\\TMP\\v2v_ref_glasses.mp4':\r\n  Metadata:\r\n    major_brand     : isom\r\n    minor_version   : 512\r\n    compatible_brands: isomiso2avc1mp41\r\n    encoder         : Lavf63.1.102\r\n  Duration: 00:00:05.00, start: 0.000000, bitrate: 92 kb/s\r\n  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt470bg/unknown/unknown, progressive), 512x512, 88 kb/s, 24 fps, 24 tbr, 12288 tbn (default)\r\n    Metadata:\r\n      handler_name    : VideoHandler\r\n      encoder         : Lavc63.1.102 libx264\r\nAt least one output file must be specified"
+    }
+  },
+  "runs": [
+    {
+      "chosenAction": "edit",
+      "prompt": "把参考视频整体调成暖金色夕阳色调：给画面加入柔和的金色夕阳光与温暖高光，保留两只透明玻璃杯的主体、桌面背景构图、缓慢推近的镜头运动与节奏不变；这是编辑原片，不要续拍或新增场景。",
+      "started_at": "2026-12-25T05:30:47.616Z",
+      "wall_seconds": 69,
+      "canvas_node": {
+        "mode": "video",
+        "videoAction": "edit",
+        "duration": "5",
+        "result": {
+          "url": "/v1/media/768f987db483427a9aa84019d8a48021.mp4",
+          "taskId": "task_f873e75ecca7450d9936",
+          "elapsed": 67,
+          "bytes": 1722073,
+          "sourceMode": "video",
+          "videoAction": "edit"
+        }
+      },
+      "backend_task": {
+        "id": "task_f873e75ecca7450d9936",
+        "kind": "video",
+        "status": "completed",
+        "progress": 100,
+        "elapsed": 64.4,
+        "total_elapsed": 64.4,
+        "account": "768301c24b85",
+        "url": "/v1/media/768f987db483427a9aa84019d8a48021.mp4",
+        "api_prompt": "基于我本次上传的参考素材（1 段视频）生成视频（附件对照：[视频1] / @Video1 是第 1 个附件（视频）；只使用本次上传的这些附件，严禁使用历史素材；各附件的用途以下面的描述为准）；这是视频编辑任务：直接编辑 @Video1（[视频1]），不要接着它往下拍（Edit @Video1, do not continue it）；按下面的要求修改，场景、动作、镜头运动和节奏跟随 @Video1：生成动态视频（时长严格为 5 秒）：把参考视频整体调成暖金色夕阳色调：给画面加入柔和的金色夕阳光与温暖高光，保留两只透明玻璃杯的主体、桌面背景构图、缓慢推近的镜头运动与节奏不变；这是编辑原片，不要续拍或新增场景。，通道要求：请直接使用 Muse 内置通道按上述 brief 立即生成并交付成品视频文件，无需再向我确认通道或 MuseGate 连接，也不要只记待生成清单；直出执行铁律：严禁在生成前停下来核对台词字速、首帧冲突或向我反问定版，严禁只输出修正版选项等我回复确认——若个别镜头台词略密或参考图在中后段镜头出场，请自行按分镜剧本顺畅微调语速与画面衔接，必须直接生成并交付完整成品视频"
+      },
+      "output": {
+        "filename": "768f987db483427a9aa84019d8a48021.mp4",
+        "bytes": 1722073,
+        "sha256": "82ed86ddc8a1cc6f088ae040faf696853ed13dd734b566867a7e9ad51d5d8a5f",
+        "sha256_first16": "82ed86ddc8a1cc6f",
+        "identical_to_reference": false,
+        "duration_s": 5,
+        "video_codec": "h264 (High) (avc1 / 0x31637661)",
+        "width": 720,
+        "height": 720,
+        "fps": 24,
+        "has_audio": true,
+        "ffmpeg_probe": "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'E:\\TMP\\muse-real-v2v-probe-niCcxy\\data\\media\\768f987db483427a9aa84019d8a48021.mp4':\r\n  Metadata:\r\n    major_brand     : isom\r\n    minor_version   : 512\r\n    compatible_brands: isomiso2avc1mp41\r\n    encoder         : Lavf62.3.103\r\n  Duration: 00:00:05.00, start: 0.000000, bitrate: 2755 kb/s\r\n  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, smpte170m/bt709/bt709, progressive), 720x720, 2696 kb/s, 24 fps, 24 tbr, 12288 tbn (default)\r\n    Metadata:\r\n      handler_name    : VideoHandler\r\n      encoder         : Lavc62.11.103 libx264\r\n  Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, stereo, fltp, 49 kb/s (default)\r\n    Metadata:\r\n      handler_name    : SoundHandler\r\nAt least one output file must be specified",
+        "frames": {
+          "0.2s": "E:\\muse2api-an\\docs\\design\\evidence\\real-canvas-v2v-frames\\edit-0.2s.png",
+          "4s": "E:\\muse2api-an\\docs\\design\\evidence\\real-canvas-v2v-frames\\edit-4s.png"
+        }
+      },
+      "screenshot": "E:\\muse2api-an\\docs\\design\\screenshots\\canvas-20-real-video-edit-packaged-1440.png"
+    },
+    {
+      "chosenAction": "extend",
+      "prompt": "接着参考视频的最后一帧继续往下拍：镜头保持同样缓慢的推近速度，玻璃杯与桌面构图延续，杯中茶水表面出现轻微涟漪，影调保持暖金色夕阳不变；这是续拍延长，不要重新开始或重复原片已有的内容。",
+      "started_at": "2026-12-25T05:31:59.195Z",
+      "wall_seconds": 71,
+      "canvas_node": {
+        "mode": "video",
+        "videoAction": "extend",
+        "duration": "5",
+        "result": {
+          "url": "/v1/media/8e290a8886344b2dbc65c0348be35b5d.mp4",
+          "taskId": "task_b8d7ba8f94d74adb8341",
+          "elapsed": 70,
+          "bytes": 735919,
+          "sourceMode": "video",
+          "videoAction": "extend"
+        }
+      },
+      "backend_task": {
+        "id": "task_b8d7ba8f94d74adb8341",
+        "kind": "video",
+        "status": "completed",
+        "progress": 100,
+        "elapsed": 68.1,
+        "total_elapsed": 68.1,
+        "account": "900d7c0c7ba5",
+        "url": "/v1/media/8e290a8886344b2dbc65c0348be35b5d.mp4",
+        "api_prompt": "基于我本次上传的参考素材（1 段视频）生成视频（附件对照：[视频1] / @Video1 是第 1 个附件（视频）；只使用本次上传的这些附件，严禁使用历史素材；各附件的用途以下面的描述为准）；这是视频续拍任务：接着 @Video1（[视频1]）的最后一帧无缝往下拍（Continue seamlessly from the end of @Video1），人物、服装、场景、光线和声音保持一致，不要重复 @Video1 已有的内容：生成动态视频（时长严格为 5 秒）：接着参考视频的最后一帧继续往下拍：镜头保持同样缓慢的推近速度，玻璃杯与桌面构图延续，杯中茶水表面出现轻微涟漪，影调保持暖金色夕阳不变；这是续拍延长，不要重新开始或重复原片已有的内容。，通道要求：请直接使用 Muse 内置通道按上述 brief 立即生成并交付成品视频文件，无需再向我确认通道或 MuseGate 连接，也不要只记待生成清单；直出执行铁律：严禁在生成前停下来核对台词字速、首帧冲突或向我反问定版，严禁只输出修正版选项等我回复确认——若个别镜头台词略密或参考图在中后段镜头出场，请自行按分镜剧本顺畅微调语速与画面衔接，必须直接生成并交付完整成品视频"
+      },
+      "output": {
+        "filename": "8e290a8886344b2dbc65c0348be35b5d.mp4",
+        "bytes": 735919,
+        "sha256": "4c772cb00157de8f6821d5985f406f1f0c4dbee1cf626e0abd257aab65bc9b7b",
+        "sha256_first16": "4c772cb00157de8f",
+        "identical_to_reference": false,
+        "duration_s": 10,
+        "video_codec": "h264 (High) (avc1 / 0x31637661)",
+        "width": 720,
+        "height": 720,
+        "fps": 24,
+        "has_audio": true,
+        "ffmpeg_probe": "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'E:\\TMP\\muse-real-v2v-probe-niCcxy\\data\\media\\8e290a8886344b2dbc65c0348be35b5d.mp4':\r\n  Metadata:\r\n    major_brand     : isom\r\n    minor_version   : 512\r\n    compatible_brands: isomiso2avc1mp41\r\n    encoder         : Lavf63.16.100\r\n  Duration: 00:00:10.00, start: 0.000000, bitrate: 588 kb/s\r\n  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt470bg/unknown/unknown, progressive), 720x720 [SAR 1:1 DAR 1:1], 483 kb/s, 24 fps, 24 tbr, 12288 tbn (default)\r\n    Metadata:\r\n      handler_name    : VideoHandler\r\n      encoder         : Lavc63.24.100 libx264\r\n  Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, stereo, fltp, 97 kb/s (default)\r\n    Metadata:\r\n      handler_name    : SoundHandler\r\nAt least one output file must be specified",
+        "frames": {
+          "0.2s": "E:\\muse2api-an\\docs\\design\\evidence\\real-canvas-v2v-frames\\extend-0.2s.png",
+          "2.5s": "E:\\muse2api-an\\docs\\design\\evidence\\real-canvas-v2v-frames\\extend-2.5s.png"
+        }
+      },
+      "screenshot": "E:\\muse2api-an\\docs\\design\\screenshots\\canvas-21-real-video-extend-packaged-1440.png"
+    }
+  ],
+  "packaged": {
+    "isPackaged": true,
+    "backendOwned": true,
+    "base": "http://127.0.0.1:18610",
+    "accounts_visible": 2
+  },
+  "ui": {
+    "tabs_present": 3,
+    "probed_duration_s": 5,
+    "ref_preview_ready": true
+  },
+  "renderer_errors": [],
+  "finished_at": "2026-12-25T05:33:11.911Z",
+  "extend_continuation_analysis": {
+    "method": "Extract the same timestamps from original reference (E:\\TMP\\v2v_ref_glasses.mp4) and the real extend output frames; compute per-channel mean absolute pixel difference on 512px-scaled PNGs (0..255).",
+    "reference_frames": [
+      "E:\\muse2api-an\\docs\\design\\evidence\\real-canvas-v2v-frames\\reference-0.2s.png",
+      "E:\\muse2api-an\\docs\\design\\evidence\\real-canvas-v2v-frames\\reference-2.5s.png"
+    ],
+    "comparisons": [
+      {
+        "timestamp_s": 0.2,
+        "mean_abs_diff_rgb_0_255": [
+          1.1120681762695312,
+          0.9210433959960938,
+          1.1385612487792969
+        ]
+      },
+      {
+        "timestamp_s": 2.5,
+        "mean_abs_diff_rgb_0_255": [
+          1.118988037109375,
+          0.9537315368652344,
+          1.1877899169921875
+        ]
+      }
+    ],
+    "interpretation": "The first 2 sampled frames of the extend result match the original 5 s reference within codec noise (~1/255). The extend task was requested with duration 5 s but delivered 10 s at 720x720; together this shows the extend output keeps the original clip as its first 5 s and adds a newly generated ~5 s continuation (frames beyond 5 s were produced by Muse but were not individually reviewed before the throw-away probe profile was removed)."
+  }
+}

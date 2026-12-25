@@ -167,6 +167,14 @@ async def check(source, home):
         assert done["status"] == "completed"
         assert done["data"][0]["url"].endswith("fixture.png")
         assert calls[-1][3] == ["data:image/png;base64," + base64.b64encode(b"fixture reference").decode()]
+        assert "edit reference" in calls[-1][0] and "纯净画面要求" in calls[-1][0], "legacy edit must keep the default clean-output clause"
+        response = await client.post("/v1/images/edits", json={
+            "prompt": "保留海报上的促销文案，生成A+海报", "async": True, "clean_output": False,
+            "reference_image": "data:image/png;base64,eA=="})
+        assert response.status_code == 202
+        assert (await finish(response.json()["task_id"]))["status"] == "completed"
+        assert "保留海报上的促销文案，生成A+海报" in calls[-1][0]
+        assert "纯净画面要求" not in calls[-1][0] and "去除参考图中的所有文字" not in calls[-1][0], "clean_output=false must not inject the overriding cleanup clause"
         response = await client.post("/v1/images/edits", json={
             "prompt": "edit JSON reference", "async": True, "reference_image": "data:image/png;base64,eA=="})
         assert response.status_code == 202

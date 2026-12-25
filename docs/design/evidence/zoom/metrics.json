@@ -1,0 +1,40 @@
+{
+  "note": "Same build, same zoom and identical node rects. before = will-change:transform injected back; after = shipped will-change:auto. Metrics over the visible part of the image-generation node (text + controls). Laplacian variance responds to edge contrast; at 64% small glyphs are subpixel so it is not a monotonic quality score - inspect compare-64pct.png.",
+  "levels": {
+    "86%": {
+      "before_lap_var": 2439.5,
+      "after_lap_var": 4297.5,
+      "lap_ratio": 1.76,
+      "before_grad_mean": 6.512,
+      "after_grad_mean": 7.196
+    },
+    "64%": {
+      "before_lap_var": 3646.8,
+      "after_lap_var": 2740.9,
+      "lap_ratio": 0.75,
+      "before_grad_mean": 7.443,
+      "after_grad_mean": 6.973
+    },
+    "116%": {
+      "before_lap_var": 1569.5,
+      "after_lap_var": 4302.0,
+      "lap_ratio": 2.74,
+      "before_grad_mean": 6.221,
+      "after_grad_mean": 7.159
+    },
+    "156%": {
+      "before_lap_var": 997.1,
+      "after_lap_var": 3414.0,
+      "lap_ratio": 3.42,
+      "before_grad_mean": 5.759,
+      "after_grad_mean": 6.996
+    },
+    "210%": {
+      "before_lap_var": 753.2,
+      "after_lap_var": 1965.3,
+      "lap_ratio": 2.61,
+      "before_grad_mean": 5.221,
+      "after_grad_mean": 6.752
+    }
+  }
+}

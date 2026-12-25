@@ -5,6 +5,8 @@ import os
 import shutil
 from dataclasses import dataclass, field
 
+from proxy import parse_proxy_setting
+
 _DEFAULT_BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -38,6 +40,18 @@ _load_dotenv()
 
 def _env(key: str, default: str) -> str:
     return os.environ.get(key, default)
+
+
+def _load_user_proxy() -> dict | None:
+    """用户代理设置：默认 HTTP/SOCKS5 代理（MUSE2API_USER_PROXY，如 http://127.0.0.1:7897）。"""
+    raw = (_env("MUSE2API_USER_PROXY", "").strip()
+           or _env("MUSE2API_GLOBAL_PROXY", "").strip())
+    if not raw:
+        return None
+    try:
+        return parse_proxy_setting(raw)
+    except ValueError:
+        return None
 
 
 def _detect_chromium() -> str:
@@ -92,6 +106,10 @@ class Config:
 
     # 鉴权
     api_key: str = field(default_factory=lambda: _env("MUSE2API_KEY", "").strip())
+
+    # 全局用户代理（用户代理设置）：未单独设置代理的账号、Muse HTTP 请求、生成浏览器上下文、
+    # 桌面端内嵌登录浏览器与更新检查默认都走它；账号独立代理优先。运行时可经 /admin/proxy 更新。
+    user_proxy: dict | None = field(default_factory=_load_user_proxy)
 
     # 对外地址（管理页面显示「接入地址」用；留空则页面用当前域名兜底）
     public_base: str = field(

@@ -1,0 +1,775 @@
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import {
+  AlertTriangle, CheckCircle2, Clapperboard, Copy, Eye, FileImage, Film, Image as ImageIcon, ImagePlus, LoaderCircle,
+  MessageSquareText, Play, SendHorizontal, Settings2, Sparkles, Trash2, Type, Upload, X,
+} from 'lucide-react';
+import { formatBytes } from '../lib/format';
+import { mediaUrl } from '../lib/bridge';
+import { ACCEPTED_IMAGE_TYPES, ACCEPTED_VIDEO_TYPES } from './assets';
+import {
+  CHAT_MODELS, DEFAULT_IMAGE_RESOLUTION, IMAGE_BATCH_COUNTS, IMAGE_EDIT_SIZES, IMAGE_MODELS, IMAGE_RESOLUTIONS, IMAGE_SIZES, NODE_HEADER_H, NODE_META, NODE_WIDTH, PORTS, PORT_TYPE_LABEL, VIDEO_DURATIONS,
+  fitImageResolution, imageCopyIntent, imageTargetSummary,
+  VIDEO_IMAGE_RATIOS, VIDEO_MODELS, VIDEO_RATIOS, VIDEO_V2V_RATIOS, durationLabel, ratioLabel, type CanvasNode, type CanvasNodeType, type ChatMessage,
+  type ImageNode, type PromptNode, type AssetNode, type VideoAssetNode, type ChatNode, type VideoNode, type RefAsset, type RunStatus,
+} from './model';
+
+export interface BoundInput { connected: boolean; value: string; sourceLabel: string; sourceType?: CanvasNodeType; status?: RunStatus; }
+export interface NodeInputStates { text?: BoundInput; image?: BoundInput; video?: BoundInput; }
+
+const ICONS: Record<CanvasNodeType, typeof Type> = {
+  prompt: Type, asset: ImagePlus, videoAsset: Film, chat: MessageSquareText, image: ImageIcon, video: Clapperboard, preview: Eye,
+};
+/* Input sockets live in a compact labelled socket rail directly under the title bar; outputs sit on
+ * the right edge at title-bar height — the same left-inputs / right-outputs reading order as ComfyUI. */
+const portTop = (dir: 'in' | 'out', index: number) => (dir === 'out' ? NODE_HEADER_H / 2 : NODE_HEADER_H + 16 + index * 20);
+const RUNNABLE = new Set<CanvasNodeType>(['chat', 'image', 'video']);
+export interface UpdateOptions { coalesce?: string; }
+
+interface Props {
+  node: CanvasNode;
+  nodes: CanvasNode[];
+  inputs: NodeInputStates;
+  selected: boolean;
+  panOnly: boolean;
+  now: number;
+  onSelect: (id: string, additive: boolean) => void;
+  onDragStart: (e: ReactPointerEvent, id: string) => void;
+  onUpdate: (id: string, patch: Record<string, unknown> | ((n: CanvasNode) => Record<string, unknown>), options?: UpdateOptions) => void;
+  onDelete: (id: string) => void;
+  onDuplicate: (id: string) => void;
+  onRun: (id: string) => void;
+  onStartConnect: (e: ReactPointerEvent, nodeId: string, portId: string, portType: string, direction: 'in' | 'out') => void;
+  onPickFile: (file: File) => Promise<RefAsset | null>;
+  onPickVideo: (file: File) => Promise<RefAsset | null>;
+}
+
+export function CanvasNodeView(props: Props) {
+  const { node, nodes, inputs, selected, panOnly, now, onSelect, onDragStart, onUpdate, onDelete, onDuplicate, onRun, onStartConnect } = props;
+  const meta = NODE_META[node.type];
+  const Icon = ICONS[node.type];
+  const running = node.run.status === 'running';
+  const ports = PORTS[node.type];
+  const accent = node.color || meta.accent;
+  const style = { '--node-accent': accent, width: NODE_WIDTH, left: node.x, top: node.y } as CSSProperties;
+  const runnable = RUNNABLE.has(node.type);
+  const defaultTitle = meta.label;
+  const title = node.label?.trim() || defaultTitle;
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState(title);
+  const titleRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (!editingTitle) { setTitleDraft(title); return; }
+    titleRef.current?.focus(); titleRef.current?.select();
+  }, [editingTitle, title]);
+  function beginTitleEdit() { if (running) return; setTitleDraft(title); setEditingTitle(true); }
+  function commitTitle() {
+    if (!editingTitle) return;
+    setEditingTitle(false);
+    const next = titleDraft.trim().slice(0, 40);
+    const current = node.label?.trim() || '';
+    if (next === current) return;
+    onUpdate(node.id, { label: next && next !== defaultTitle ? next : undefined }, { coalesce: `label:${node.id}` });
+  }
+
+  return (
+    <section
+      className={`canvas-node node-${node.type}${selected ? ' is-selected' : ''}${running ? ' is-running' : ''}${node.run.status === 'error' ? ' has-error' : ''}`}
+      style={style}
+      data-testid={`canvas-node-${node.type}`}
+      data-node-id={node.id}
+      data-node-type={node.type}
+      data-node-status={node.run.status}
+      aria-label={`${meta.label}节点`}
+      onPointerDown={(e) => { if (e.button === 0 && !panOnly) onSelect(node.id, e.shiftKey || e.ctrlKey || e.metaKey); }}
+    >
+      {ports.inputs.map((p, i) => (
+        <button
+          key={`in-${p.id}`} type="button" tabIndex={-1}
+          className={`c-port in port-${p.type}${inputs[p.id]?.connected ? ' is-connected' : ''}`}
+          style={{ top: portTop('in', i) }}
+          data-port-key={`${node.id}:in:${p.id}`} data-port-dir="in" data-port-type={p.type} data-port-node={node.id} data-port-id={p.id}
+          title={`${p.label} · ${PORT_TYPE_LABEL[p.type]}`} aria-label={`${meta.label} ${p.label}`}
+          onPointerDown={inputs[p.id]?.connected ? (e) => onStartConnect(e, node.id, p.id, p.type, 'in') : undefined}
+        />
+      ))}
+      {ports.outputs.map((p, i) => (
+        <button
+          key={`out-${p.id}`} type="button" tabIndex={-1}
+          className={`c-port out port-${p.type}`}
+          style={{ top: portTop('out', i) }}
+          data-port-key={`${node.id}:out:${p.id}`} data-port-dir="out" data-port-type={p.type} data-port-node={node.id} data-port-id={p.id}
+          title={`${p.label} · 拖动连线到下游节点`} aria-label={`${meta.label} ${p.label}`}
+          onPointerDown={(e) => onStartConnect(e, node.id, p.id, p.type, 'out')}
+        />
+      ))}
+
+      <header
+        className="c-node-head"
+        onPointerDown={(e) => { if (e.button === 0 && !panOnly && !(e.target as HTMLElement).closest('input, button')) onDragStart(e, node.id); }}
+        title="拖动标题栏移动节点"
+      >
+        <span className="c-node-icon"><Icon size={15} strokeWidth={2} /></span>
+        <div className="c-node-title-wrap">
+          {editingTitle ? (
+            <input
+              ref={titleRef} className="c-node-title-input" value={titleDraft} maxLength={40} spellCheck={false} data-testid="node-title-input"
+              onPointerDown={(e) => e.stopPropagation()} onChange={(e) => setTitleDraft(e.target.value)}
+              onBlur={commitTitle}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitTitle(); } else if (e.key === 'Escape') { e.preventDefault(); setEditingTitle(false); setTitleDraft(title); } }}
+            />
+          ) : (
+            <span className="c-node-title" title="双击重命名节点" data-testid="node-title" onDoubleClick={(e) => { e.stopPropagation(); beginTitleEdit(); }}>{title}</span>
+          )}
+          <span className="c-node-kind">{meta.english}</span>
+        </div>
+        {running ? <span className="c-node-live"><LoaderCircle size={12} className="spin" /></span> : null}
+        <div className="c-node-actions">
+          <button type="button" className="c-node-act" title="复制节点（Ctrl+D）" aria-label={`复制${meta.label}节点`} data-testid={`node-duplicate-${node.type}`}
+            onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onDuplicate(node.id); }}><Copy size={13} /></button>
+          <button type="button" className="c-node-act danger" title="删除节点（Delete）" aria-label={`删除${meta.label}节点`} data-testid={`node-delete-${node.type}`}
+            onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onDelete(node.id); }}><Trash2 size={13} /></button>
+        </div>
+      </header>
+
+      {ports.inputs.map((p, i) => {
+        const bound = inputs[p.id];
+        return (
+          <span key={`label-${p.id}`} className={`c-port-label in${bound?.connected ? ' is-connected' : ''}`} style={{ top: portTop('in', i) }}>
+            <span className={`c-port-label-name port-${p.type}`}>{p.label}</span>
+            {bound?.connected
+              ? <span className="c-port-label-src" title={`来自「${bound.sourceLabel}」`}>← {bound.sourceLabel}</span>
+              : <span className="c-port-label-src is-off">未连接</span>}
+          </span>
+        );
+      })}
+      {ports.outputs.map((p, i) => (
+        <span key={`outlabel-${p.id}`} className={`c-port-label out port-${p.type}`} style={{ top: portTop('out', i) }}>{p.label}</span>
+      ))}
+
+      <div className={`c-node-body inputs-${Math.min(ports.inputs.length, 3)}`}>
+        {node.type === 'prompt' ? <PromptBody node={node} onUpdate={onUpdate} /> : null}
+        {node.type === 'asset' ? <AssetBody node={node} onUpdate={onUpdate} onPickFile={props.onPickFile} /> : null}
+        {node.type === 'videoAsset' ? <VideoAssetBody node={node} onUpdate={onUpdate} onPickVideo={props.onPickVideo} /> : null}
+        {node.type === 'chat' ? <ChatBody node={node} nodes={nodes} inputs={inputs} now={now} onUpdate={onUpdate} onRun={onRun} /> : null}
+        {node.type === 'image' ? <ImageBody node={node} nodes={nodes} inputs={inputs} now={now} onUpdate={onUpdate} onRun={onRun} onPickFile={props.onPickFile} /> : null}
+        {node.type === 'video' ? <VideoBody node={node} nodes={nodes} inputs={inputs} now={now} onUpdate={onUpdate} onRun={onRun} onPickFile={props.onPickFile} onPickVideo={props.onPickVideo} /> : null}
+        {node.type === 'preview' ? <PreviewBody inputs={inputs} /> : null}
+
+        {runnable && node.run.status === 'error' && node.run.error ? (
+          <div className="c-error-box" role="alert" data-testid={`node-error-${node.type}`}><AlertTriangle size={13} /><span>{node.run.error}</span></div>
+        ) : null}
+
+        {node.type === 'image' || node.type === 'video' ? <RunButton node={node} now={now} onRun={onRun} /> : null}
+        {runnable ? <StatusLine node={node} now={now} /> : null}
+      </div>
+    </section>
+  );
+}
+
+/* ------------------------------ shared bits ------------------------------ */
+
+function StatusLine({ node, now }: { node: CanvasNode; now: number }) {
+  const r = node.run;
+  const seconds = r.status === 'running' ? Math.max(0, Math.floor((now - (r.startedAt || now)) / 1000)) : r.elapsed;
+  if (r.status === 'running') {
+    return <div className="c-status-line running" data-testid="node-status"><LoaderCircle size={12} className="spin" /><span>{r.statusText || '运行中…'}{seconds !== undefined ? ` · ${seconds}s` : ''}</span></div>;
+  }
+  if (r.status === 'error') {
+    return <div className="c-status-line error" data-testid="node-status"><AlertTriangle size={12} /><span>执行失败{seconds !== undefined ? ` · ${seconds}s` : ''}</span></div>;
+  }
+  if (r.status === 'success') {
+    const tokens = r.tokens ? ` · ${r.tokens} tokens（估算）` : '';
+    return <div className="c-status-line success" data-testid="node-status"><CheckCircle2 size={12} /><span>已完成{tokens}{seconds !== undefined ? ` · ${seconds}s` : ''}</span></div>;
+  }
+  let label = '就绪';
+  if (node.type === 'chat') label = `就绪 · ${node.model}`;
+  if (node.type === 'image') label = `就绪 · ${node.mode === 'edit' ? '图像编辑' : '文生图'}`;
+  if (node.type === 'video') label = `就绪 · ${node.mode === 'video' ? '视频编辑' : node.mode === 'image' ? '图生视频' : '文生视频'}`;
+  return <div className="c-status-line idle" data-testid="node-status"><span className="c-status-dot" /><span>{label}</span></div>;
+}
+
+function RunButton({ node, now, onRun }: { node: CanvasNode; now: number; onRun: (id: string) => void }) {
+  if (node.type !== 'image' && node.type !== 'video') return null;
+  const running = node.run.status === 'running';
+  const seconds = running ? Math.max(0, Math.floor((now - (node.run.startedAt || now)) / 1000)) : 0;
+  const label = node.type === 'image'
+    ? (running ? `MUSE 正在绘制… ${seconds}s` : node.mode === 'edit' ? '开始编辑图片' : '生成图片')
+    : (running ? `MUSE 正在渲染… ${seconds}s` : node.mode === 'video' ? '编辑视频' : node.mode === 'image' ? '图生视频' : '生成视频');
+  return (
+    <button type="button" className="c-run-btn" onClick={(e) => { e.stopPropagation(); onRun(node.id); }} disabled={running}
+      data-testid={`run-${node.type}`} onPointerDown={(e) => e.stopPropagation()}>
+      {running ? <LoaderCircle size={15} className="spin" /> : node.type === 'image' ? <Sparkles size={15} /> : <Play size={15} />}
+      <span>{label}</span>
+    </button>
+  );
+}
+
+function FieldLabel({ children }: { children: ReactNode }) { return <span className="c-field-label">{children}</span>; }
+
+interface PickProps { onPickFile: (file: File) => Promise<RefAsset | null>; }
+
+async function takePickedFile(file: File, onPickFile: Props['onPickFile'], setReading: (v: boolean) => void): Promise<RefAsset | null> {
+  setReading(true);
+  try { return await onPickFile(file); } finally { setReading(false); }
+}
+
+/* ------------------------------ prompt node ------------------------------ */
+
+function PromptBody({ node, onUpdate }: { node: PromptNode; onUpdate: Props['onUpdate'] }) {
+  const len = node.text.length;
+  return (
+    <>
+      <div className="c-label-row"><FieldLabel>灵感 / 提示词</FieldLabel><span className="c-count">{len} 字</span></div>
+      <textarea
+        className="c-textarea c-prompt-main" rows={4} value={node.text} placeholder="写下画面、镜头、风格或任何想法…&#10;这段文字会实时传给已连接的下游节点。"
+        onChange={(e) => onUpdate(node.id, { text: e.target.value })} spellCheck={false} data-testid="prompt-textarea"
+      />
+      <div className="c-prompt-foot"><span className="c-live-dot" /><span>实时输出到下游</span><span className="c-prompt-foot-hint">拖动右侧端口连线</span></div>
+    </>
+  );
+}
+
+/* ------------------------------ asset node ------------------------------ */
+
+function AssetBody({ node, onUpdate, onPickFile }: { node: AssetNode; onUpdate: Props['onUpdate']; onPickFile: Props['onPickFile'] }) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [reading, setReading] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const running = node.run.status === 'running' || reading;
+
+  async function accept(files: FileList | File[] | null) {
+    if (reading || !files || !files.length) return;
+    const asset = await takePickedFile(files[0], onPickFile, setReading);
+    if (asset) onUpdate(node.id, { asset });
+  }
+
+  return (
+    <>
+      <input ref={inputRef} type="file" accept={ACCEPTED_IMAGE_TYPES} hidden data-testid="asset-file-input"
+        onChange={(e) => { const files = e.target.files; if (files) void accept(files); e.currentTarget.value = ''; }} />
+      {node.asset ? (
+        <div className="c-asset-preview" data-testid="asset-preview">
+          <img src={node.asset.dataUrl} alt={node.asset.name} />
+          <span className="c-asset-badge">已载入素材</span>
+          <div className="c-asset-meta">
+            <span className="c-asset-name" title={node.asset.name}>{node.asset.name}</span>
+            <span className="c-asset-size">{formatBytes(node.asset.size)}</span>
+          </div>
+          <div className="c-asset-actions">
+            <button type="button" className="c-mini-btn" onClick={() => inputRef.current?.click()} disabled={running} data-testid="asset-replace"><Upload size={12} />替换</button>
+            <button type="button" className="c-mini-btn danger" onClick={() => onUpdate(node.id, { asset: undefined })} disabled={running} data-testid="asset-remove"><X size={12} />移除</button>
+          </div>
+        </div>
+      ) : (
+        <button type="button" className={`c-dropzone${dragOver ? ' is-over' : ''}`} disabled={reading}
+          onClick={() => inputRef.current?.click()} data-testid="asset-dropzone"
+          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => { e.preventDefault(); setDragOver(false); void accept(e.dataTransfer.files); }}>
+          {reading ? <LoaderCircle size={22} className="spin" /> : <FileImage size={22} />}
+          <span className="c-drop-title">{reading ? '正在读取图片…' : '点击上传，或把图片拖到这里'}</span>
+          <span className="c-drop-hint">JPG / PNG / WebP / GIF / AVIF / HEIC<br />单张 ≤ 40 MB · 仅在本机处理</span>
+        </button>
+      )}
+      <div className="c-prompt-foot"><span className={node.asset ? 'c-live-dot' : 'c-idle-dot'} /><span>{node.asset ? '素材已就绪，可接入图像编辑或图生视频' : '上传后从右侧端口输出图像'}</span></div>
+      {node.asset ? <div className="c-status-line success"><CheckCircle2 size={12} /><span>素材就绪 · 可从右侧端口连出</span></div> : null}
+    </>
+  );
+}
+
+/* ------------------------------ video asset node ------------------------------ */
+
+function VideoAssetBody({ node, onUpdate, onPickVideo }: { node: VideoAssetNode; onUpdate: Props['onUpdate']; onPickVideo: Props['onPickVideo'] }) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [reading, setReading] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const clip = node.draftVideo;
+
+  async function accept(files: FileList | File[] | null) {
+    if (reading || !files || !files.length) return;
+    setReading(true);
+    try {
+      const asset = await onPickVideo(files[0]);
+      if (asset) onUpdate(node.id, { draftVideo: asset, draftVideoId: asset.id });
+    } finally { setReading(false); }
+  }
+
+  return (
+    <>
+      <input ref={inputRef} type="file" accept={ACCEPTED_VIDEO_TYPES} hidden data-testid="video-asset-file-input"
+        onChange={(e) => { const files = e.target.files; if (files) void accept(files); e.currentTarget.value = ''; }} />
+      {clip?.dataUrl ? (
+        <>
+          <div className="c-asset-preview c-video-asset-preview" data-testid="video-asset-preview">
+            <video src={clip.dataUrl} controls muted playsInline preload="metadata" data-testid="video-asset-preview-el" />
+            <span className="c-asset-badge">已载入视频素材</span>
+          </div>
+          <div className="c-video-asset-info" data-testid="video-asset-info"><span className="c-asset-name" title={clip.name}>{clip.name}</span><span className="c-asset-size">{formatBytes(clip.size)}</span></div>
+          <div className="c-asset-actions">
+            <button type="button" className="c-mini-btn" onClick={() => inputRef.current?.click()} disabled={reading} data-testid="video-asset-replace"><Upload size={12} />替换</button>
+            <button type="button" className="c-mini-btn danger" onClick={() => onUpdate(node.id, { draftVideo: undefined, draftVideoId: undefined })} disabled={reading} data-testid="video-asset-remove"><X size={12} />移除</button>
+          </div>
+        </>
+      ) : (
+        <button type="button" className={`c-dropzone${dragOver ? ' is-over' : ''}`} disabled={reading}
+          onClick={() => inputRef.current?.click()} data-testid="video-asset-dropzone"
+          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => { e.preventDefault(); setDragOver(false); void accept(e.dataTransfer.files); }}>
+          {reading ? <LoaderCircle size={22} className="spin" /> : <Clapperboard size={22} />}
+          <span className="c-drop-title">{reading ? '正在读取视频…' : '点击上传，或把视频拖到这里'}</span>
+          <span className="c-drop-hint">MP4 / MOV / WebM / 3GP · 单段 ≤ 40 MB · 时长 ≤ 120 秒<br />仅在本机处理，字节存入浏览器草稿库</span>
+        </button>
+      )}
+      <div className="c-prompt-foot"><span className={clip?.dataUrl ? 'c-live-dot' : 'c-idle-dot'} /><span>{clip?.dataUrl ? '视频素材已就绪，可接入视频生视频或输出预览' : '上传后从右侧紫色端口输出视频'}</span></div>
+      {clip?.dataUrl ? <div className="c-status-line success"><CheckCircle2 size={12} /><span>视频素材就绪 · 可从「视频输出」端口连出</span></div> : null}
+    </>
+  );
+}
+
+/* ------------------------------ bound prompt / local fallback ------------------------------ */
+
+function BoundPrompt({ input, onUpdate, nodeId, draft, placeholder }: { input: BoundInput; onUpdate: Props['onUpdate']; nodeId: string; draft: string; placeholder: string }) {
+  if (!input.connected) {
+    return <textarea className="c-textarea c-draft" rows={2} value={draft} placeholder={placeholder}
+      onChange={(e) => onUpdate(nodeId, { draftPrompt: e.target.value })} data-testid="draft-prompt" spellCheck={false} />;
+  }
+  const ready = Boolean(input.value.trim());
+  return (
+    <div className={`c-bound${ready ? '' : ' is-waiting'}`} data-testid="bound-prompt" title={ready ? input.value : '等待上游文本输出'}>
+      <div className="c-bound-head"><span className="c-dot port-text" /><span>来自 · {input.sourceLabel}</span><span className="c-bound-live">{ready ? '已接入' : '等待上游'}</span></div>
+      <div className="c-bound-text">{ready ? input.value : '上游文本节点还没有内容；填写或运行上游后会自动传入。'}</div>
+    </div>
+  );
+}
+
+/* ------------------------------ reference image (bound or local) ------------------------------ */
+
+function RefImageInput({ node, input, onUpdate, onPickFile, label }: { node: ImageNode | VideoNode; input?: BoundInput; onUpdate: Props['onUpdate']; onPickFile: Props['onPickFile']; label: string }) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [reading, setReading] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const running = node.run.status === 'running' || reading;
+  const bound = Boolean(input?.connected);
+  const preview = bound ? (input?.value ? mediaUrl(input.value) : '') : node.draftImage?.dataUrl || '';
+  const caption = bound ? `来自 · ${input?.sourceLabel || '上游'}` : '本地上传';
+
+  async function accept(files: FileList | File[] | null) {
+    if (running || !files || !files.length) return;
+    const asset = await takePickedFile(files[0], onPickFile, setReading);
+    if (asset) onUpdate(node.id, { draftImage: asset });
+  }
+
+  return (
+    <div className="c-ref-wrap">
+      <input ref={inputRef} type="file" accept={ACCEPTED_IMAGE_TYPES} hidden data-testid="ref-file-input"
+        onChange={(e) => { const files = e.target.files; if (files) void accept(files); e.currentTarget.value = ''; }} />
+      {preview ? (
+        <div className="c-ref-preview" data-testid="bound-ref-preview">
+          <img src={preview} alt={label} />
+          <span className="c-ref-caption"><ImageIcon size={11} />{label} · {caption}</span>
+          {!bound ? <button type="button" className="c-ref-remove" title="移除这张参考图" aria-label="移除参考图" onClick={() => onUpdate(node.id, { draftImage: undefined })} disabled={running}><X size={12} /></button> : null}
+          {!bound ? <button type="button" className="c-ref-replace" onClick={() => inputRef.current?.click()} disabled={running}><Upload size={11} />替换</button> : null}
+        </div>
+      ) : bound ? (
+        <div className="c-ref-waiting" data-testid="bound-ref-waiting"><LoaderCircle size={15} className={running ? 'spin' : ''} /><span>等待「{input?.sourceLabel || '上游'}」输出{label}…</span></div>
+      ) : (
+        <button type="button" className={`c-dropzone compact${dragOver ? ' is-over' : ''}`} onClick={() => inputRef.current?.click()} disabled={reading} data-testid="ref-dropzone"
+          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }} onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => { e.preventDefault(); setDragOver(false); void accept(e.dataTransfer.files); }}>
+          {reading ? <LoaderCircle size={18} className="spin" /> : <ImagePlus size={18} />}
+          <span className="c-drop-title">{reading ? '正在读取图片…' : `连接左侧图像端口，或上传${label}`}</span>
+          <span className="c-drop-hint">单张 ≤ 40 MB · 按原图送入本机后端</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------ reference video (bound or local) ------------------------------ */
+
+function RefVideoInput({ node, input, onUpdate, onPickVideo, label, onProbeDuration }: {
+  node: VideoNode; input?: BoundInput; onUpdate: Props['onUpdate']; onPickVideo: Props['onPickVideo']; label: string;
+  onProbeDuration?: (seconds: number) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [reading, setReading] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const running = node.run.status === 'running' || reading;
+  const bound = Boolean(input?.connected);
+  const preview = bound ? (input?.value ? mediaUrl(input.value) : '') : node.draftVideo?.dataUrl || '';
+  const caption = bound ? `来自 · ${input?.sourceLabel || '上游'}` : '本地上传';
+
+  async function accept(files: FileList | File[] | null) {
+    if (running || !files || !files.length) return;
+    setReading(true);
+    try {
+      const asset = await onPickVideo(files[0]);
+      if (asset) onUpdate(node.id, { draftVideo: asset, draftVideoId: asset.id });
+    } finally { setReading(false); }
+  }
+
+  return (
+    <div className="c-ref-wrap">
+      <input ref={inputRef} type="file" accept={ACCEPTED_VIDEO_TYPES} hidden data-testid="video-ref-file-input"
+        onChange={(e) => { const files = e.target.files; if (files) void accept(files); e.currentTarget.value = ''; }} />
+      {preview ? (
+        <div className="c-ref-preview c-video-ref-preview" data-testid="bound-video-ref-preview">
+          <video src={preview} controls muted playsInline preload="metadata" data-testid="video-ref-preview-el"
+            onLoadedMetadata={(e) => onProbeDuration?.(e.currentTarget.duration)} />
+          <span className="c-ref-caption"><Clapperboard size={11} />{label} · {caption}</span>
+          {!bound ? <button type="button" className="c-ref-remove" title="移除这段参考视频" aria-label="移除参考视频"
+            onClick={() => onUpdate(node.id, { draftVideo: undefined, draftVideoId: undefined })} disabled={running}><X size={12} /></button> : null}
+          {!bound ? <button type="button" className="c-ref-replace" onClick={() => inputRef.current?.click()} disabled={running}><Upload size={11} />替换</button> : null}
+        </div>
+      ) : bound ? (
+        <div className="c-ref-waiting" data-testid="bound-video-ref-waiting"><LoaderCircle size={15} className={running ? 'spin' : ''} /><span>等待「{input?.sourceLabel || '上游'}」输出参考视频…</span></div>
+      ) : (
+        <button type="button" className={`c-dropzone compact${dragOver ? ' is-over' : ''}`} onClick={() => inputRef.current?.click()} disabled={reading} data-testid="video-ref-dropzone"
+          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }} onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => { e.preventDefault(); setDragOver(false); void accept(e.dataTransfer.files); }}>
+          {reading ? <LoaderCircle size={18} className="spin" /> : <Clapperboard size={18} />}
+          <span className="c-drop-title">{reading ? '正在读取视频…' : `连接左侧视频端口，或上传${label}`}</span>
+          <span className="c-drop-hint">MP4 / MOV / WebM / 3GP · ≤ 40 MB · 时长 ≤ 120 秒</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------ chat node ------------------------------ */
+
+function Bubbles({ messages, running, statusText }: { messages: ChatMessage[]; running: boolean; statusText?: string }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => { const el = ref.current; if (el) el.scrollTop = el.scrollHeight; }, [messages, running]);
+  if (!messages.length && !running) {
+    return (
+      <div className="c-chat-empty" data-testid="chat-empty">
+        <span className="c-chat-empty-icon"><MessageSquareText size={19} /></span>
+        <span className="c-chat-empty-title">等待一段对话</span>
+        <span className="c-chat-empty-desc">运行节点后，Muse 的回答会实时出现在这里；回答文本还能继续传给下游节点。</span>
+      </div>
+    );
+  }
+  return (
+    <div className="c-chat-thread" ref={ref} data-testid="canvas-chat-thread">
+      {messages.map((m, i) => (
+        <div key={i} className={`c-bubble ${m.role}${m.streaming ? ' streaming' : ''}`} data-testid="canvas-chat-message" data-role={m.role}
+          style={m.error ? { borderColor: 'rgba(255,125,144,.32)', color: '#ffb1be' } : undefined}>
+          <div className="c-bubble-text">{m.content}{m.streaming ? (m.content ? <span className="stream-caret" aria-hidden="true" /> : <span className="c-stream-wait"><LoaderCircle size={11} className="spin" />建立流式连接，等待首个片段…</span>) : null}</div>
+          {m.meta ? <div className="c-bubble-meta">{m.meta}{m.streaming && m.content ? ` · ${m.content.length} 字` : ''}</div> : null}
+        </div>
+      ))}
+      {running && !messages.some((m) => m.streaming) ? (
+        <div className="c-bubble assistant c-thinking" data-testid="canvas-chat-thinking"><LoaderCircle size={12} className="spin" /><span>{statusText || 'Muse 正在思考…'}</span></div>
+      ) : null}
+    </div>
+  );
+}
+
+function ChatBody({ node, nodes, inputs, onUpdate, onRun }: { node: ChatNode; nodes: CanvasNode[]; inputs: NodeInputStates; now: number; onUpdate: Props['onUpdate']; onRun: Props['onRun'] }) {
+  const running = node.run.status === 'running';
+  const bound = inputs.text;
+  return (
+    <>
+      <div className="c-chat-controls">
+        <select className="c-select" aria-label="对话模型" value={node.model} disabled={running} data-testid="chat-model"
+          onChange={(e) => onUpdate(node.id, { model: e.target.value })}>
+          {CHAT_MODELS.map((m) => <option key={m.value} value={m.value}>{m.label} · 文本 / 代码</option>)}
+        </select>
+        <button type="button" role="switch" aria-checked={node.stream} aria-label="流式输出（SSE）" disabled={running}
+          className={`c-switch${node.stream ? ' is-on' : ''}`} data-testid="chat-stream-toggle"
+          onClick={() => onUpdate(node.id, { stream: !node.stream })}>
+          <span className="c-switch-track"><span className="c-switch-knob" /></span>
+          <span>{node.stream ? 'SSE 流式' : '完整返回'}</span>
+        </button>
+      </div>
+      {node.systemOpen ? (
+        <div className="c-system-box">
+          <div className="c-label-row"><FieldLabel>角色设定（系统提示词）</FieldLabel><button type="button" className="c-link-btn" onClick={() => onUpdate(node.id, { systemOpen: false })}>收起</button></div>
+          <textarea className="c-textarea c-system-input" rows={2} value={node.system} disabled={running} data-testid="chat-system-input"
+            placeholder="例如：你是一位擅长视觉创意的导演，回答简洁、可执行。" onChange={(e) => onUpdate(node.id, { system: e.target.value })} />
+        </div>
+      ) : (
+        <button type="button" className={`c-system-toggle${node.system.trim() ? ' is-set' : ''}`} disabled={running} data-testid="chat-system-toggle"
+          onClick={() => onUpdate(node.id, { systemOpen: true })}>
+          <Settings2 size={12} /><span>{node.system.trim() ? '角色提示词 · 已设置' : '角色提示词（可选）'}</span>
+        </button>
+      )}
+      <Bubbles messages={node.messages} running={running} statusText={node.run.statusText} />
+      {bound?.connected ? (
+        <div className={`c-bound c-bound-chat${bound.value.trim() ? '' : ' is-waiting'}`} data-testid="chat-bound-input">
+          <div className="c-bound-head"><span className="c-dot port-text" /><span>来自 · {bound.sourceLabel}</span><span className="c-bound-live">{bound.value.trim() ? '已接入' : '等待上游'}</span></div>
+          <div className="c-bound-text">{bound.value.trim() || '上游文本节点还没有内容。'}</div>
+        </div>
+      ) : null}
+      <div className="c-chat-composer">
+        <textarea className="c-textarea c-chat-input" rows={1} value={node.draft} disabled={running} data-testid="chat-input"
+          placeholder={bound?.connected ? `输入将覆盖上游文本（${bound.sourceLabel}）…` : '输入消息，Ctrl+Enter 发送…'}
+          onChange={(e) => onUpdate(node.id, { draft: e.target.value })}
+          onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (!running) onRun(node.id); } }} />
+        <button type="button" className="c-send-btn" disabled={running} data-testid="chat-send" title="发送 / 运行对话节点" aria-label="发送对话"
+          onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onRun(node.id); }}>
+          {running ? <LoaderCircle size={15} className="spin" /> : <SendHorizontal size={15} />}
+        </button>
+      </div>
+      <div className="c-chat-foot">
+        <span>{bound?.connected ? '留空则使用上游文本；手写内容优先' : '支持多轮上下文 · Ctrl+Enter 发送'}</span>
+        <button type="button" className="c-link-btn" disabled={running || !node.messages.length} data-testid="chat-clear"
+          onClick={() => onUpdate(node.id, { messages: [], run: { status: 'idle' } })}>清空对话</button>
+      </div>
+    </>
+  );
+}
+
+/* ------------------------------ image node ------------------------------ */
+
+function ImageBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile }: { node: ImageNode; nodes: CanvasNode[]; inputs: NodeInputStates; now: number; onUpdate: Props['onUpdate']; onRun: Props['onRun']; onPickFile: Props['onPickFile'] } & PickProps) {
+  const running = node.run.status === 'running';
+  const sizes = node.mode === 'edit' ? IMAGE_EDIT_SIZES : IMAGE_SIZES;
+  const resolution = node.resolution || DEFAULT_IMAGE_RESOLUTION;
+  const resolutions = IMAGE_RESOLUTIONS.filter((r) => r.value !== 'original' || node.mode === 'edit');
+  const batchCount = Math.max(1, Number(node.batchCount) || 1);
+  const batchResults = node.results?.length ? node.results : (node.result ? [node.result] : []);
+  const result = batchResults.find((r) => r.batchIndex === node.activeResultIndex) || node.result || batchResults[0];
+  const resultSlots = Array.from({ length: Math.max(batchCount, batchResults.length) }, (_, i) => batchResults.find((r) => (r.batchIndex ?? 0) === i));
+  const failures = node.batchFailures || [];
+  const cleanOutput = node.cleanOutput !== false;
+  const effectivePrompt = inputs.text?.connected ? inputs.text.value : node.draftPrompt;
+  const copyConflict = node.mode === 'edit' && cleanOutput && imageCopyIntent(effectivePrompt);
+  const cleanNotice = copyConflict
+    ? (result?.cleanOutputNote && result.note === effectivePrompt ? result.cleanOutputNote : '检测到文案需求：提交时后端会自动停用绝对去字，保留海报文字与商品包装标签')
+    : (result?.cleanOutputNote && result.note === effectivePrompt ? result.cleanOutputNote : '');
+  function changeRatio(size: string) {
+    const patch: Record<string, unknown> = { size };
+    // "original pixels" only makes sense while following the reference aspect; a fixed ratio switches back to high-res 3K.
+    if (node.mode === 'edit' && size !== 'auto' && resolution === 'original') patch.resolution = DEFAULT_IMAGE_RESOLUTION;
+    onUpdate(node.id, patch);
+  }
+  function changeResolution(value: string) {
+    const patch: Record<string, unknown> = { resolution: value };
+    if (value === 'original') patch.size = 'auto';
+    if (value === 'custom') {
+      const ratio = /^(\d+):(\d+)$/.exec(node.size || '');
+      if (ratio) {
+        const current = IMAGE_RESOLUTIONS.find((r) => r.value === resolution);
+        const target = fitImageResolution(current?.longEdge || 3072, Number(ratio[1]), Number(ratio[2]));
+        patch.customWidth = String(target.width); patch.customHeight = String(target.height);
+      }
+    }
+    onUpdate(node.id, patch);
+  }
+  function switchMode(mode: 'generate' | 'edit') {
+    if (running || node.mode === mode) return;
+    onUpdate(node.id, {
+      mode,
+      size: mode === 'edit' ? 'auto' : (node.size === 'auto' ? '16:9' : node.size),
+      resolution: mode === 'generate' && resolution === 'original' ? DEFAULT_IMAGE_RESOLUTION : resolution,
+      result: undefined,
+      results: undefined,
+      activeResultIndex: undefined,
+      batchFailures: undefined,
+      run: { status: 'idle' },
+    });
+  }
+  return (
+    <>
+      <div className="c-segment" role="tablist" aria-label="图像生成模式">
+        <button type="button" role="tab" aria-selected={node.mode === 'generate'} disabled={running} data-testid="image-mode-generate"
+          className={node.mode === 'generate' ? 'is-active' : ''} onClick={() => switchMode('generate')}><Sparkles size={13} />文生图</button>
+        <button type="button" role="tab" aria-selected={node.mode === 'edit'} disabled={running} data-testid="image-mode-edit"
+          className={node.mode === 'edit' ? 'is-active' : ''} onClick={() => switchMode('edit')}><ImagePlus size={13} />图像编辑</button>
+      </div>
+      <div className="c-field-row cols-2">
+        <label className="c-field"><FieldLabel>模型</FieldLabel><select className="c-select" value={node.model} disabled={running} data-testid="image-model" onChange={(e) => onUpdate(node.id, { model: e.target.value })}>{IMAGE_MODELS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}</select></label>
+        <label className="c-field"><FieldLabel>画幅比例</FieldLabel><select className="c-select" value={node.size} disabled={running} data-testid="image-size" onChange={(e) => changeRatio(e.target.value)}>{sizes.map((s) => <option key={s} value={s}>{s === 'auto' ? '跟随原图比例' : s}</option>)}</select></label>
+      </div>
+      <div className="c-field-row cols-2 c-resolution-row">
+        <label className="c-field"><FieldLabel>输出分辨率 · 按像素</FieldLabel><select className="c-select" value={resolution} disabled={running} data-testid="image-resolution" onChange={(e) => changeResolution(e.target.value)}>{resolutions.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}</select></label>
+        <div className="c-field"><FieldLabel>目标像素</FieldLabel><div className={`c-res-target${resolution === 'custom' ? ' is-custom' : ''}`} data-testid="image-target-size" title={resolution === 'original' ? '保持参考图原始像素，不放大' : resolution === 'custom' ? '自定义宽×高（像素）' : '长边决定 K 档，短边按画幅比例自动计算；最终文件按此精确像素输出'}>{imageTargetSummary(node)}</div></div>
+      </div>
+      {resolution === 'custom' ? <div className="c-field-row cols-2 c-custom-res-row">
+        <label className="c-field"><FieldLabel>宽（像素）</FieldLabel><input className="c-input c-res-input" type="number" inputMode="numeric" min={16} max={8192} step={1} value={node.customWidth} disabled={running} data-testid="image-custom-width" onChange={(e) => onUpdate(node.id, { customWidth: e.target.value })} placeholder="16–8192" /></label>
+        <label className="c-field"><FieldLabel>高（像素）</FieldLabel><input className="c-input c-res-input" type="number" inputMode="numeric" min={16} max={8192} step={1} value={node.customHeight} disabled={running} data-testid="image-custom-height" onChange={(e) => onUpdate(node.id, { customHeight: e.target.value })} placeholder="16–8192" /></label>
+      </div> : null}
+      <div className="c-field-row cols-2 c-batch-row">
+        <label className="c-field"><FieldLabel>批量张数</FieldLabel><select className="c-select" value={batchCount} disabled={running} data-testid="image-batch-count" title="一次运行连续生成多张变体；每张都是独立生成，会逐张计入消耗" onChange={(e) => onUpdate(node.id, { batchCount: Number(e.target.value) })}>{IMAGE_BATCH_COUNTS.map((n) => <option key={n} value={n}>{n === 1 ? '1 张 · 单张' : `${n} 张 · 批量`}</option>)}</select></label>
+        <div className="c-field"><FieldLabel>本次输出</FieldLabel><div className={`c-batch-plan${batchCount > 1 ? ' is-batch' : ''}`} data-testid="image-batch-summary" title="批量逐张处理；前面的成片会保留，若中途失败不会丢弃已完成图片">{batchCount === 1 ? '单张 · 1 次生成' : `批量 ${batchCount} 张 · 逐张出图`}</div></div>
+      </div>
+      <div className="c-prompt-slot">
+        <div className="c-label-row"><FieldLabel>{node.mode === 'edit' ? '编辑要求' : '画面提示词'}</FieldLabel><span className="c-label-note">{inputs.text?.connected ? '上游文本优先' : '本地输入'}</span></div>
+        <BoundPrompt input={inputs.text || { connected: false, value: '', sourceLabel: '' }} nodeId={node.id} draft={node.draftPrompt} onUpdate={onUpdate} placeholder={node.mode === 'edit' ? '描述要如何修改图片…（未连接文本节点时使用）' : '描述主体、光线、材质与构图…（未连接文本节点时使用）'} />
+      </div>
+      {node.mode === 'edit' ? (
+        <div className="c-ref-section"><div className="c-label-row"><FieldLabel>参考原图</FieldLabel><span className="c-label-note">{inputs.image?.connected ? '来自上游图像' : '本地上传'}</span></div>
+          <RefImageInput node={node} input={inputs.image} onUpdate={onUpdate} onPickFile={onPickFile} label="参考图" />
+          <button type="button" role="switch" aria-checked={cleanOutput} disabled={running} data-testid="image-clean-toggle"
+            className={`c-switch c-clean-toggle${cleanOutput ? ' is-on' : ''}`}
+            title={cleanOutput ? '已开启：只清除叠加在画面上的水印、签名与广告角标，商品包装上的标签/条码保留。提示词明确要加文案时后端会自动停用去字，避免把标签抹掉。' : '已关闭：只提交你的提示词和尺寸要求，不追加去水印要求。'}
+            onClick={() => onUpdate(node.id, { cleanOutput: !cleanOutput })}>
+            <span className="c-switch-track"><span className="c-switch-knob" /></span>
+            <span>{cleanOutput ? '纯净输出 · 仅去叠加水印，保留商品标签' : '保留文案 · 不追加去字要求'}</span>
+          </button>
+          {cleanNotice ? <div className="c-clean-notice" role="status" data-testid="image-clean-notice"><AlertTriangle size={11} /><span>{cleanNotice}</span></div> : null}
+        </div>
+      ) : null}
+      {result ? (
+        <div className="c-result" data-testid="image-result">
+          <img src={mediaUrl(result.url)} alt={result.note || '生成的图片'} data-testid="image-result-img" />
+          <div className="c-result-caption"><CheckCircle2 size={12} /><span>已保存到媒体库{result.width && result.height ? ` · 输出 ${result.width}×${result.height} px` : ''}{result.upstreamWidth && result.upstreamHeight && result.width && result.height && (result.upstreamWidth !== result.width || result.upstreamHeight !== result.height) ? ` · 上游原图 ${result.upstreamWidth}×${result.upstreamHeight} 等比放大` : ''}{result.elapsed !== undefined ? ` · ${result.elapsed}s` : ''}</span></div>
+          {resultSlots.length > 1 ? (
+            <div className="c-batch-gallery" data-testid="image-batch-gallery">
+              {resultSlots.map((r, i) => r ? (
+                <button key={i} type="button" className={`c-batch-thumb${(r.batchIndex ?? 0) === (result.batchIndex ?? 0) && r.url === result.url ? ' is-active' : ''}`} data-testid={`image-batch-thumb-${i}`} title={`查看第 ${i + 1} 张${r.width && r.height ? ` · ${r.width}×${r.height} px` : ''}`} onClick={() => onUpdate(node.id, { result: r, activeResultIndex: r.batchIndex ?? i })}>
+                  <img src={mediaUrl(r.url)} alt={`批量结果第 ${i + 1} 张`} /><span className="c-batch-index">{i + 1}</span>
+                </button>
+              ) : (() => {
+                const failed = failures.find((f) => f.index === i);
+                return <div key={i} className={`c-batch-slot${failed ? ' is-failed' : ' is-missing'}`} data-testid={`image-batch-missing-${i}`} title={failed ? `第 ${i + 1} 张失败：${failed.error}` : `第 ${i + 1} 张未生成`}><AlertTriangle size={12} /><span>{failed ? '失败' : '未生成'}</span><b>{i + 1}</b></div>;
+              })())}
+            </div>
+          ) : null}
+          {batchResults.length > 1 || batchCount > 1 ? <div className={`c-batch-result-meta${failures.length ? ' is-partial' : ''}`} data-testid="image-batch-status">{`本次完成 ${batchResults.length}/${Math.max(batchCount, batchResults.length)} 张`}{failures.length ? ` · ${failures.length} 张中途失败已保留前面的成片` : ''}{node.run.elapsed !== undefined ? ` · 总用时 ${node.run.elapsed}s` : ''}</div> : null}
+          {result.sizeWarning ? <div className="c-result-warning" role="status" data-testid="image-size-warning"><AlertTriangle size={11} /><span>{result.sizeWarning}</span></div> : null}
+        </div>
+      ) : running ? (
+        <div className="c-result-wait is-live" data-testid="image-progress"><span className="c-result-wait-icon"><LoaderCircle size={24} className="spin" /></span><span className="c-result-wait-title">MUSE 正在绘制画面</span><span className="c-result-wait-desc">{node.run.statusText || '正在提交任务…'}<br />已等待 {Math.max(0, Math.floor((now - (node.run.startedAt || now)) / 1000))} 秒 · 完成后自动展示</span></div>
+      ) : node.run.status === 'error' ? null : (
+        <div className="c-result-wait" data-testid="image-empty"><span className="c-result-wait-icon"><ImageIcon size={22} /></span><span className="c-result-wait-title">准备生成第一张图片</span><span className="c-result-wait-desc">{node.mode === 'edit' ? '连接图片素材或上传参考原图，写下修改要求后运行。' : '写好画面提示词后点击下方按钮；也可以从上游客串接提示词。'}</span></div>
+      )}
+    </>
+  );
+}
+
+/* ------------------------------ video node ------------------------------ */
+
+function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPickVideo }: { node: VideoNode; nodes: CanvasNode[]; inputs: NodeInputStates; now: number; onUpdate: Props['onUpdate']; onRun: Props['onRun']; onPickFile: Props['onPickFile']; onPickVideo: Props['onPickVideo'] } & PickProps) {
+  const running = node.run.status === 'running';
+  const mode = node.mode;
+  const fromImage = mode === 'image';
+  const fromVideo = mode === 'video';
+  const ratios = fromVideo ? VIDEO_V2V_RATIOS : fromImage ? VIDEO_IMAGE_RATIOS : VIDEO_RATIOS;
+  const durationValue = String(node.duration);
+  const durations = VIDEO_DURATIONS.includes(durationValue) ? VIDEO_DURATIONS : [...VIDEO_DURATIONS, durationValue].sort((a, b) => Number(a) - Number(b));
+  const result = node.result;
+  function switchMode(next: VideoNode['mode']) {
+    if (running || node.mode === next) return;
+    onUpdate(node.id, {
+      mode: next,
+      size: next === 'text' ? (node.size === 'auto' ? '16:9' : node.size) : 'auto',
+      result: undefined,
+      run: { status: 'idle' },
+    });
+  }
+  function probeDuration(seconds: number) {
+    if (!fromVideo || !Number.isFinite(seconds) || seconds <= 0) return;
+    // Output duration follows the uploaded/upstream reference clip by default; the user can still change it.
+    const rounded = String(Math.min(30, Math.max(4, Math.round(seconds))));
+    if (rounded !== String(node.duration)) onUpdate(node.id, { duration: rounded });
+  }
+  const promptLabel = fromVideo ? '编辑要求' : fromImage ? '运动描述' : '画面提示词';
+  const promptPlaceholder = fromVideo
+    ? '描述要如何修改参考视频，例如：整体改为黑白电影风格，保留主体、构图与镜头运动，不要续拍…（未连接文本节点时使用）'
+    : fromImage ? '描述首帧画面接下来如何运动…（未连接文本节点时使用）' : '描述镜头运动、主体动作、氛围与时长…（未连接文本节点时使用）';
+  return (
+    <>
+      <div className="c-segment" role="tablist" aria-label="视频生成模式">
+        <button type="button" role="tab" aria-selected={mode === 'text'} disabled={running} data-testid="video-mode-text"
+          className={mode === 'text' ? 'is-active' : ''} onClick={() => switchMode('text')}><Sparkles size={13} />文生视频</button>
+        <button type="button" role="tab" aria-selected={mode === 'image'} disabled={running} data-testid="video-mode-image"
+          className={mode === 'image' ? 'is-active' : ''} onClick={() => switchMode('image')}><Clapperboard size={13} />图生视频</button>
+        <button type="button" role="tab" aria-selected={fromVideo} disabled={running} data-testid="video-mode-video"
+          className={fromVideo ? 'is-active' : ''} onClick={() => switchMode('video')}><Film size={13} />视频生视频</button>
+      </div>
+      <div className="c-field-row cols-3">
+        <label className="c-field"><FieldLabel>模型</FieldLabel><select className="c-select" value={node.model} disabled={running} data-testid="video-model" onChange={(e) => onUpdate(node.id, { model: e.target.value })}>{VIDEO_MODELS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}</select></label>
+        <label className="c-field"><FieldLabel>画幅</FieldLabel><select className="c-select" value={ratios.includes(node.size) ? node.size : 'auto'} disabled={running || (fromVideo && ratios.length === 1)} data-testid="video-size" onChange={(e) => onUpdate(node.id, { size: e.target.value })}>{ratios.map((s) => <option key={s} value={s}>{fromVideo && s === 'auto' ? '跟随原片' : ratioLabel(s)}</option>)}</select></label>
+        <label className="c-field"><FieldLabel>时长</FieldLabel><select className="c-select" value={durationValue} disabled={running} data-testid="video-duration" onChange={(e) => onUpdate(node.id, { duration: e.target.value })}>{durations.map((s) => <option key={s} value={s}>{durationLabel(s)}</option>)}</select></label>
+      </div>
+      <div className="c-prompt-slot">
+        <div className="c-label-row"><FieldLabel>{promptLabel}</FieldLabel><span className="c-label-note">{inputs.text?.connected ? '上游文本优先' : '本地输入'}</span></div>
+        <BoundPrompt input={inputs.text || { connected: false, value: '', sourceLabel: '' }} nodeId={node.id} draft={node.draftPrompt} onUpdate={onUpdate} placeholder={promptPlaceholder} />
+      </div>
+      {fromVideo ? (
+        <div className="c-ref-section">
+          <div className="c-label-row"><FieldLabel>参考视频</FieldLabel><span className="c-label-note">{inputs.video?.connected ? '来自上游视频' : '本地上传'}</span></div>
+          <RefVideoInput node={node} input={inputs.video} onUpdate={onUpdate} onPickVideo={onPickVideo} label="参考视频" onProbeDuration={probeDuration} />
+          <div className="c-v2v-note" data-testid="video-v2v-note">按编辑要求直接改写参考视频，不续拍；时长是最终成片时长，默认取原片，可手动调整。</div>
+        </div>
+      ) : fromImage ? (
+        <div className="c-ref-section"><div className="c-label-row"><FieldLabel>起始首帧</FieldLabel><span className="c-label-note">{inputs.image?.connected ? '来自上游图像' : '本地上传'}</span></div>
+          <RefImageInput node={node} input={inputs.image} onUpdate={onUpdate} onPickFile={onPickFile} label="起始首帧" />
+        </div>
+      ) : null}
+      {result ? (
+        <div className="c-result" data-testid="video-result">
+          <video src={mediaUrl(result.url)} controls playsInline preload="metadata" data-testid="video-result-el" />
+          <div className="c-result-caption"><CheckCircle2 size={12} /><span>已保存到媒体库{result.sourceMode === 'video' ? ` · ${result.videoAction === 'extend' ? '续拍原片（旧版记录）' : '编辑原片'}` : ''}{result.elapsed !== undefined ? ` · ${result.elapsed}s` : ''}{result.bytes ? ` · ${formatBytes(result.bytes)}` : ''}</span></div>
+        </div>
+      ) : running ? (
+        <div className="c-result-wait is-live" data-testid="video-progress"><span className="c-result-wait-icon"><LoaderCircle size={24} className="spin" /></span><span className="c-result-wait-title">{fromVideo ? 'MUSE 正在处理参考视频' : 'MUSE 正在渲染视频'}</span><span className="c-result-wait-desc">{node.run.statusText || '正在创建视频任务…'}<br />已等待 {Math.max(0, Math.floor((now - (node.run.startedAt || now)) / 1000))} 秒 · 通常需要 1–3 分钟</span></div>
+      ) : node.run.status === 'error' ? null : (
+        <div className="c-result-wait" data-testid="video-empty"><span className="c-result-wait-icon"><Clapperboard size={22} /></span><span className="c-result-wait-title">{fromVideo ? '准备编辑参考视频' : '准备生成第一段视频'}</span><span className="c-result-wait-desc">{fromVideo ? '连接上游生成的视频或上传参考视频，写下编辑要求后运行；成品可继续接到下一个视频节点。' : fromImage ? '连接上游生成的图片或上传首帧，写下运动描述后运行。' : '写下镜头与动作描述后点击下方按钮，成品会自动保存到媒体库。'}</span></div>
+      )}
+    </>
+  );
+}
+
+/* ------------------------------ terminal output preview ------------------------------ */
+
+function PreviewBody({ inputs }: { inputs: NodeInputStates }) {
+  const slots = ([
+    { kind: 'video' as const, label: '视频', input: inputs.video },
+    { kind: 'image' as const, label: '图像', input: inputs.image },
+    { kind: 'text' as const, label: '文本', input: inputs.text },
+  ]).filter((slot) => slot.input?.connected);
+  if (!slots.length) {
+    return (
+      <div className="c-preview-empty" data-testid="preview-empty">
+        <span className="c-preview-empty-icon"><Eye size={20} /></span>
+        <span className="c-preview-empty-title">等待接入上游输出</span>
+        <span className="c-preview-empty-desc">把文本、图像或视频输出拖到这里：上游一有结果，这里立即显示成片，不需要再点运行。</span>
+      </div>
+    );
+  }
+  return (
+    <div className="c-preview-body" data-testid="preview-body">
+      {slots.map(({ kind, label, input }) => {
+        const source = input!;
+        const value = (source.value || '').trim();
+        if (!value) {
+          const waiting = source.status === 'running';
+          const failed = source.status === 'error';
+          return (
+            <div key={kind} className={`c-preview-wait${failed ? ' is-error' : ''}`} data-testid={`preview-${kind}-wait`}>
+              {waiting ? <LoaderCircle size={13} className="spin" /> : failed ? <AlertTriangle size={13} /> : <Eye size={13} />}
+              <span>{failed ? `上游「${source.sourceLabel}」执行失败，暂无${label}输出` : waiting ? `「${source.sourceLabel}」运行中，完成后自动显示${label}` : `等待「${source.sourceLabel}」输出${label}…`}</span>
+            </div>
+          );
+        }
+        if (kind === 'video') {
+          return (
+            <div key={kind} className="c-preview-block" data-preview-kind="video">
+              <video src={mediaUrl(value)} controls playsInline preload="metadata" data-testid="preview-video" aria-label={`${source.sourceLabel} 输出的视频`} />
+              <div className="c-preview-meta"><Clapperboard size={11} /><span>来自 · {source.sourceLabel}</span></div>
+            </div>
+          );
+        }
+        if (kind === 'image') {
+          return (
+            <div key={kind} className="c-preview-block" data-preview-kind="image">
+              <img src={mediaUrl(value)} alt={`${source.sourceLabel} 输出的图像`} data-testid="preview-image" />
+              <div className="c-preview-meta"><ImageIcon size={11} /><span>来自 · {source.sourceLabel}</span></div>
+            </div>
+          );
+        }
+        return (
+          <div key={kind} className="c-preview-text-card" data-preview-kind="text">
+            <div className="c-preview-meta"><Type size={11} /><span>来自 · {source.sourceLabel}</span></div>
+            <div className="c-preview-text" data-testid="preview-text">{source.value}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}

@@ -1,0 +1,11 @@
+Muse2API Studio v2.3 package integrity 2026-12-25T04:01:13.310Z
+exe bytes=251267072 mtime=2026-12-25T03:55:52.758Z
+asar dist\assets\index-DsbvsHCz.js bytes=954745 sha256_16=6046816b849a2ef8 matches_dist=true
+asar dist\assets\index-VHxuZrFX.css bytes=101703 sha256_16=2fb7657547708c08 matches_dist=true
+asar dist\index.html bytes=766 sha256_16=6303dfb3b9f37d86 matches_dist=true
+resources/backend/app.py bytes=213471 sha256_16=b282247da595c487 matches_source=true
+resources/backend/engine.py bytes=168788 sha256_16=191502566dacaed8 matches_source=true
+resources/backend/store.py bytes=37189 sha256_16=93f5b1539f02e911 matches_source=true
+resources/backend/config.py bytes=8976 sha256_16=d1bdfc4dfea7f5b7 matches_source=true
+bundle markers: image-batch-count=true, 逐张出图=true, 本次完成=true
+bundle rule: .canvas-world{pointer-events:none;will-change:auto;position:absolute;top:0;left:0}

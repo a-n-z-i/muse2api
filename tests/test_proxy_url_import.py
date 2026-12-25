@@ -31,16 +31,13 @@ with tempfile.TemporaryDirectory() as home:
   assert proxy['server']=='socks5://127.0.0.1:1081'
   assert proxy['username']=='draft' and proxy['password']=='draft-secret'
   yield {'proxies':{}}
- fake_response=Mock(status_code=200);fake_response.json.return_value={'ip':'198.51.100.7'}
- fake_session=Mock();fake_session.__enter__=Mock(return_value=fake_session);fake_session.__exit__=Mock(return_value=False)
- fake_session.get.return_value=fake_response
  async def api_checks():
   async with Client(app.app,{'Authorization':'Bearer fixture-only'}) as client:
    payload={'proxy':{'server':'socks5://draft:draft-secret@127.0.0.1:1081'}}
-   with patch.object(app,'request_proxy_context',fake_proxy),patch('requests.Session',return_value=fake_session),patch.object(app.engine,'renew_session_http',return_value={'status':'assigned'}) as session:
+   with patch.object(app,'request_proxy_context',fake_proxy),patch('requests.Session',side_effect=AssertionError('third-party IP echo must never be called')),patch.object(app.engine,'renew_session_http',return_value={'status':'assigned'}) as session:
     reply=await client.post('/admin/accounts/'+a['id']+'/proxy/test',json=payload)
    assert reply.status_code==200,reply.body
-   result=reply.json();assert result['proxy_reachable'] and result['session_ok'] and not result['tested_saved_proxy']
+   result=reply.json();assert result['proxy_reachable'] and result['session_ok'] and not result['tested_saved_proxy'] and result['exit_ip'] is None
    assert session.call_args.kwargs['proxy']=={'server':'socks5://127.0.0.1:1081','username':'draft','password':'draft-secret'}
    assert 'draft-secret' not in json.dumps(result)
    assert app.store.get_account(a['id'])==before

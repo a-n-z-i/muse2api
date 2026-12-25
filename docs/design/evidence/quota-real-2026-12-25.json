@@ -1,0 +1,34 @@
+[
+ {
+  "id": "900d7c0c7ba5",
+  "quota": {
+   "plan": "免费版",
+   "weekly_reset": "12月29日",
+   "weekly_used_pct": 0,
+   "extra_used_pct": 0,
+   "extra_left": "剩余 10 亿个词元",
+   "extra_expires": "never",
+   "found": true,
+   "weekly_remaining_pct": 100,
+   "checked_at": 1798164400
+  },
+  "raw": "免费版\n周限额重置时间:12月29日\n已使用 0%\n额外的使用额度\n从不过期\n已使用 0%(剩余 10 亿个词元)\n升级",
+  "stored_at": "2026-12-25T10:06:44"
+ },
+ {
+  "id": "768301c24b85",
+  "quota": {
+   "plan": "免费版",
+   "weekly_reset": "12月29日",
+   "weekly_used_pct": 0,
+   "extra_used_pct": 0,
+   "extra_left": "剩余 10 亿个词元",
+   "extra_expires": "never",
+   "found": true,
+   "weekly_remaining_pct": 100,
+   "checked_at": 1798164404
+  },
+  "raw": "免费版\n周限额重置时间:12月29日\n已使用 0%\n额外的使用额度\n从不过期\n已使用 0%(剩余 10 亿个词元)\n升级",
+  "stored_at": "2026-12-25T10:06:44"
+ }
+]

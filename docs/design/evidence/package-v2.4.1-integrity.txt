@@ -1,0 +1,38 @@
+Muse2API Studio v2.4.1 package integrity 2026-12-25T06:16:49.819Z
+exe bytes=251267072 mtime=2026-12-25T06:15:18.899Z
+asar dist/assets/index--6VzmA9u.js bytes=971040 sha256_16=a75d64c6e7178209 matches_dist=true
+asar dist/assets/index-CG_fmY0X.css bytes=102918 sha256_16=d36b844fb5c8445b matches_dist=true
+asar dist/index.html bytes=766 sha256_16=03dc73c6b1446962 matches_dist=true
+asar electron/main.cjs bytes=50210 sha256_16=7df166caddffafbb matches_source=true
+asar electron/preload.cjs bytes=3784 sha256_16=30405badf9732214 matches_source=true
+resources/backend/app.py bytes=218837 sha256_16=525a6ed2a910c2cc matches_source=true
+resources/backend/engine.py bytes=168788 sha256_16=191502566dacaed8 matches_source=true
+resources/backend/store.py bytes=37189 sha256_16=93f5b1539f02e911 matches_source=true
+resources/backend/config.py bytes=8976 sha256_16=d1bdfc4dfea7f5b7 matches_source=true
+backend marker def image_copy_intent=true
+backend marker def image_clean_policy=true
+backend marker copy_requested_conflict=true
+backend marker clean_scoped_to_overlay=true
+backend marker 【参考图保真要求】=true
+backend marker 【文案保留要求】=true
+backend marker 只清除参考图中叠加在画面上的水印=true
+backend marker clean_output_copy_intent=true
+bundle marker video-mode-video=true
+bundle marker video-action-extend=true
+bundle marker video-ref-file-input=true
+bundle marker video-v2v-note=true
+bundle marker image-clean-notice=true
+bundle marker copy_requested_conflict=true
+bundle marker muse2api_canvas_video_drafts=true
+bundle marker video-asset-file-input=true
+bundle marker video-asset-preview-el=true
+bundle marker video-asset-info=true
+bundle marker draftVideoId=true
+css marker .c-video-ref-preview=true
+css marker .c-v2v-note=true
+css marker .c-clean-notice=true
+css marker .c-video-asset-preview=true
+css marker .c-video-asset-info=true
+bundle rule: .canvas-world{pointer-events:none;will-change:auto;position:absolute;top:0;left:0}
+electron main media:video-data-url=true, preload readMediaVideoDataUrl=true
+INTEGRITY PASS

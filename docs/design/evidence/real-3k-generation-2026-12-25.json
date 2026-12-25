@@ -1,0 +1,52 @@
+{
+ "probe_at": "2026-12-25T11:09:57+08:00",
+ "request": {
+  "endpoint": "POST /v1/images/edits",
+  "model": "muse-image-2.0",
+  "size": "auto",
+  "resolution": "3K",
+  "clean_output": false,
+  "async": true,
+  "reference_pixels": [
+   1280,
+   1706
+  ]
+ },
+ "task": {
+  "id": "task_9775783eba4740749ae5",
+  "status": "completed",
+  "kind": "image",
+  "size": "auto",
+  "resolution": "3K",
+  "width": 2304,
+  "height": 3072,
+  "size_applied": "matched",
+  "size_target": "2304x3072",
+  "upstream_width": 2304,
+  "upstream_height": 3072,
+  "elapsed": 34.7,
+  "total_elapsed": 34.7,
+  "account": "900d7c0c7ba5"
+ },
+ "receipt": {
+  "size": "2304x3072",
+  "width": 2304,
+  "height": 3072,
+  "size_applied": "matched",
+  "upstream_width": 2304,
+  "upstream_height": 3072,
+  "bytes": 2074534,
+  "url": "/v1/media/30677df0f8c7406491975cb9f67a680e.jpg"
+ },
+ "file": {
+  "path": "C:\\Users\\Administrator\\AppData\\Roaming\\Muse2API Studio\\data\\media\\30677df0f8c7406491975cb9f67a680e.jpg",
+  "format": "JPEG",
+  "mode": "RGB",
+  "width": 2304,
+  "height": 3072,
+  "megapixels": 7.08,
+  "bytes": 2074534,
+  "sha256_first16": "4218c00e8bc9d751"
+ },
+ "note": "Native Muse output was already 2304x3072; no ffmpeg enlargement was needed (size_applied=matched, upstream==output)."
+}

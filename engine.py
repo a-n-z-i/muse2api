@@ -38,6 +38,14 @@ from proxy import HTTPProxyRelay, request_proxy_context
 
 log = logging.getLogger("muse2api")
 
+
+def _global_user_proxy() -> dict | None:
+    """Current global user proxy (CFG.user_proxy), dynamically updated by /admin/proxy."""
+    from config import CFG
+    proxy = getattr(CFG, "user_proxy", None)
+    return copy.deepcopy(proxy) if proxy else None
+
+
 ATT_SEL = '[data-testid^="hatch-chat-attachment-presentation-"]'
 # 参考素材上限对齐 muse.ai 网页端（maxFilesPerUpload=10 / maxFileSize=40 MiB /
 # maxVideoDurationSeconds=120）。常量名沿用 *_IMAGES，但统计的是全部素材。
@@ -415,6 +423,65 @@ def _open_public_ref_image(url: str):
                 raise
             exc.close()
             url = urllib.parse.urljoin(url, location)
+    raise urllib.error.URLError("参考图重定向次数过多")
+
+
+def _remote_ref_via_proxy(url: str, proxy: dict, allow_private: bool) -> tuple[bytes, str]:
+    """Fetch a remote reference through the global user proxy, validating each redirect hop.
+
+    The no-proxy path above keeps its original DNS-pinned urllib implementation.
+    With a global proxy configured, requests go through request_proxy_context (HTTP or local SOCKS relay);
+    unless private fetching is explicitly enabled, every hop must still resolve only to public addresses.
+    """
+    import requests
+
+    current = url
+    for _ in range(11):
+        parsed = urllib.parse.urlsplit(current)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise RefImageSafetyError("参考图重定向仅允许有效的 http(s) URL")
+        if not allow_private:
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            addresses = socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM)
+            checked = []
+            for address in addresses:
+                ip = ipaddress.ip_address(address[4][0])
+                if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+                    ip = ip.ipv4_mapped
+                if not ip.is_global:
+                    raise RefImageSafetyError(
+                        "参考图地址被拒绝：仅允许公网地址；如确需私网抓取，请显式设置 "
+                        "MUSE2API_REF_IMAGE_PRIVATE_FETCH=1")
+                checked.append(str(ip))
+            if not checked:
+                raise urllib.error.URLError("参考图域名未解析到地址")
+        try:
+            with request_proxy_context(proxy) as proxy_options:
+                with requests.get(current, headers={"User-Agent": "Mozilla/5.0"}, timeout=20,
+                                  allow_redirects=False, stream=True, **proxy_options) as response:
+                    status = int(getattr(response, "status_code", 0))
+                    location = (getattr(response, "headers", {}) or {}).get("Location")
+                    if status in (301, 302, 303, 307, 308) and location:
+                        current = urllib.parse.urljoin(current, location)
+                        continue
+                    if status >= 400:
+                        raise MuseGenerationError(f"下载远程参考图失败：HTTP {status}")
+                    declared = (getattr(response, "headers", {}) or {}).get("Content-Type")
+                    mime = declared.split(";", 1)[0].strip().lower() if declared else ""
+                    chunks: list[bytes] = []
+                    total = 0
+                    for chunk in response.iter_content(chunk_size=65536):
+                        if not chunk:
+                            continue
+                        total += len(chunk)
+                        chunks.append(chunk)
+                        if total > MAX_REFERENCE_IMAGE_BYTES:
+                            break
+                    return b"".join(chunks), mime
+        except (RefImageSafetyError, MuseGenerationError):
+            raise
+        except requests.RequestException as exc:
+            raise MuseGenerationError(f"下载远程参考图失败（全局代理）：{type(exc).__name__}") from None
     raise urllib.error.URLError("参考图重定向次数过多")
 
 
@@ -876,6 +943,7 @@ class MuseEngine:
     def renew_one_tap_http(cookies: dict, expires: dict | None = None,
                            proxy: dict | None = None) -> dict:
         """独立调用 One-Tap 静默免密续签（严格遵循账号独立代理上下文）。"""
+        proxy = proxy or _global_user_proxy()
         with request_proxy_context(proxy) as proxy_options:
             return MuseEngine._renew_one_tap_with_proxy(cookies, expires, proxy, proxy_options)
 
@@ -890,6 +958,7 @@ class MuseEngine:
         import requests
         from store import EPHEMERAL_AUTH_COOKIES, ONE_TAP_COOKIE, clean_auth_cookies
 
+        proxy = proxy or _global_user_proxy()
         with request_proxy_context(proxy) as proxy_options:
             cur_cookies, cur_exp = clean_auth_cookies(cookies, expires)
             one_tap_renewed = False
@@ -1210,6 +1279,8 @@ class MuseEngine:
         # A lease snapshots routing; a concurrent config edit must never change its exit.
         proxy = copy.deepcopy(local.proxy_snapshot if hasattr(local, "proxy_snapshot")
                               else resolver(account_id) if resolver and account_id else None)
+        # 账号显式配置的代理优先；没有单独代理时回退到用户全局代理（默认所有流量走代理）。
+        proxy = proxy or copy.deepcopy(getattr(self.cfg, "user_proxy", None))
         if (self.page is not None
                 and getattr(self._ensure_local(), "proxy_config", None) == proxy
                 and (account_id is None or getattr(self, "current_acc_id", None) == account_id)):
@@ -1415,14 +1486,16 @@ class MuseEngine:
         lines = [ln.strip() for ln in normalized.splitlines() if ln.strip()]
         # Avoid unrelated account/profile text before the Usage section.
         start = next((i + 1 for i, ln in enumerate(lines)
-                      if ln.lower() in ('usage', '用量', '使用量')), 0)
+                      if ln.lower() in ('usage', '用量', '使用量', '使用情况', '使用情況')), 0)
         lines = lines[start:]
         end = next((i for i, ln in enumerate(lines)
                     if ln.lower() in ('language', '语言', '語言')), len(lines))
         lines = lines[:end]
         out: dict = {'raw': '\n'.join(lines[:40])}
         for ln in lines:
-            if re.fullmatch(r'.{1,60}?(?:\s+plan|計劃|计划|方案)', ln, re.I):
+            # Meta/Muse 实际简体文案为「免费版」；旧文案/英文为“免费计划 / Free plan”。
+            # 只认短标签，避免把「周限额重置时间…」等说明误认成计划名。
+            if len(ln) <= 60 and re.fullmatch(r'.{1,58}?(?:\s+plan|計劃|计划|方案|版)', ln, re.I) and not re.search(r'[:：]', ln):
                 out['plan'] = ln
                 break
         text = '\n'.join(lines)
@@ -1431,11 +1504,16 @@ class MuseEngine:
             reset = re.search(
                 r'(?:每(?:週|周|星期)|週|周)(?:上限|限額|限额|額度|额度)'
                 r'(?:會|会|將|将)?(?:於|于|在)\s*([^\n]+?)\s*(?:重設|重置)', text)
+        if not reset:
+            # 2026-12 实际简体中文面板：「周限额重置时间:12月29日」（NFKC 后为半角冒号）。
+            reset = re.search(r'(?:每)?(?:週|周|星期)(?:限额|限額|上限)?(?:重置时间|重設時間|重置時間|重设时间)\s*[:：]?\s*([^\n]+)', text)
+        if not reset:
+            reset = re.search(r'(?:每)?(?:週|周|星期)(?:限额|限額|上限)\s*[:：]\s*([^\n]*?(?:重設|重置)[^\n]*)', text)
         if reset:
             out['weekly_reset'] = reset.group(1).strip()
 
         extra_at = next((i for i, ln in enumerate(lines) if re.match(
-            r'^(?:(?:Additional|Extra)\s+tokens|(?:額外|额外)(?:的)?(?:符元|符記|代幣|代币|令牌|憑證|凭证|tokens))',
+            r'^(?:(?:Additional|Extra)\s+(?:tokens?|usage|credits?)|(?:額外|额外)(?:的)?(?:符元|符記|代幣|代币|令牌|憑證|凭证|tokens|(?:使用)?(?:額度|额度)|用量))',
             ln, re.I)), len(lines))
 
         def percentage(line):
@@ -1462,10 +1540,13 @@ class MuseEngine:
                 if left:
                     out['extra_left'] = left.group(1).strip()
                 break
-        if re.search(r'Never expires|永不過期|永不过期', text, re.I):
+        if re.search(r'Never expires|永不過期|永不过期|從不過期|从不过期', text, re.I):
             out['extra_expires'] = 'never'
         # A plan label alone is not a successful quota read. Preserve old cache.
         out['found'] = 'weekly_used_pct' in out
+        if out['found']:
+            left_pct = round(100 - float(out['weekly_used_pct']), 2)
+            out['weekly_remaining_pct'] = int(left_pct) if left_pct.is_integer() else left_pct
         return out
 
     # ---------------- 附件（生成结果） ----------------
@@ -2719,6 +2800,16 @@ class MuseEngine:
             return checked(data, mime)
 
         if img.startswith(("http://", "https://")):
+            user_proxy = getattr(self.cfg, "user_proxy", None)
+            if user_proxy:
+                try:
+                    data, mime = _remote_ref_via_proxy(img, user_proxy, bool(self.cfg.ref_image_private_fetch))
+                    return checked(data, mime, name=urllib.parse.urlsplit(img).path)
+                except (RefImageSafetyError, MuseGenerationError):
+                    raise
+                except Exception as exc:
+                    raise MuseGenerationError(
+                        f"下载远程参考图失败: {type(exc).__name__}") from exc
             try:
                 req = urllib.request.Request(img, headers={"User-Agent": "Mozilla/5.0"})
                 response = (urllib.request.urlopen(req, timeout=20)

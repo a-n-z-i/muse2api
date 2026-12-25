@@ -634,11 +634,11 @@
   <div class="hwrap">
     <div class="logo">
       <span class="dot"></span>muse2api <small>Muse 网页额度 · 反代 API</small>
-      <a href="https://github.com/czg86389-hub/muse2api" target="_blank" id="repoHomeLink" class="pill" style="margin-left:10px;text-decoration:none;color:var(--text);border-color:var(--line2);cursor:pointer" title="打开 GitHub 开源仓库 (https://github.com/czg86389-hub/muse2api)">
+      <a href="https://github.com/PLFENG/muse2api" target="_blank" id="repoHomeLink" class="pill" style="margin-left:10px;text-decoration:none;color:var(--text);border-color:var(--line2);cursor:pointer" title="打开 GitHub 开源仓库 (https://github.com/PLFENG/muse2api)">
         <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" style="vertical-align:-2px"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"></path></svg>
         <b>GitHub 仓库</b>
       </a>
-      <button class="ghost mini" onclick="toggleRepoPanel()" id="btnRepoTop" style="display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:4px 11px;font-size:12px" title="查看官方仓库最新版本状态与更新通知">
+      <button class="ghost mini" onclick="toggleRepoPanel()" id="btnRepoTop" style="display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:4px 11px;font-size:12px" title="查看我的 Fork 仓库最新版本状态与更新通知">
         📦 <span id="repoTopTxt">版本检测</span>
       </button>
     </div>
@@ -701,14 +701,14 @@
 
   <div class="app-content">
 <main>
-  <!-- 实时新版本更新通知横幅（当官方仓库有新提交/新版本时自动向所有已部署用户弹出） -->
+  <!-- 实时新版本更新通知横幅（当我的 Fork 仓库有新提交/新版本时自动向所有已部署用户弹出） -->
   <div class="banner" id="updateBanner" style="border-color:rgba(79,140,255,.65);background:linear-gradient(90deg,rgba(79,140,255,.16),rgba(167,139,250,.05));align-items:center;justify-content:space-between;flex-wrap:wrap">
     <div style="display:flex;gap:12px;align-items:flex-start;flex:1;min-width:260px">
       <span class="ic">🔔</span>
       <div>
-        <b style="color:#60a5fa">检测到 muse2api 官方仓库发布了新版本更新！</b>
+        <b style="color:#60a5fa">检测到我的 Fork 仓库（PLFENG/muse2api）发布了新版本更新！</b>
         <span id="updBannerVer" class="badge info" style="margin-left:8px">新版本</span><br>
-        <span id="updBannerMsg" style="color:var(--muted);font-size:13px">官方仓库已有新功能或性能优化提交，点击右侧按钮即可一键在线升级（自动保留本地 .env 密钥与账号池数据）。</span>
+        <span id="updBannerMsg" style="color:var(--muted);font-size:13px">我的 Fork 仓库已有新功能或性能优化提交，点击右侧按钮即可一键在线升级（自动保留本地 .env 密钥与账号池数据）。</span>
       </div>
     </div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -718,20 +718,20 @@
     </div>
   </div>
 
-  <!-- 版本状态与官方仓库更新中心面板 -->
+  <!-- 版本状态与我的 Fork 仓库更新中心面板 -->
   <div class="card" id="repoPanel" style="display:none;border-color:rgba(79,140,255,.45);margin-bottom:16px">
     <h3>
       <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"></path></svg>
       仓库版本检测与更新
-      <a href="https://github.com/czg86389-hub/muse2api" target="_blank" id="repoPanelLink" class="tag" style="color:var(--accent)">czg86389-hub/muse2api ↗</a>
+      <a href="https://github.com/PLFENG/muse2api" target="_blank" id="repoPanelLink" class="tag" style="color:var(--accent)">PLFENG/muse2api ↗</a>
       <span id="repoBadge" class="badge info" style="margin-left:auto">检测中…</span>
     </h3>
-    <div class="hint" id="repoStatusDesc" data-i18n="repo-status-desc">正在实时对比本地版本与 GitHub 官方仓库最新版本…（在线升级自动保留 <code>.env</code> 密钥与 <code>data/</code> 账号池及媒体数据）</div>
+    <div class="hint" id="repoStatusDesc" data-i18n="repo-status-desc">正在实时对比本地版本与我的 Fork 仓库（PLFENG/muse2api）最新版本…（在线升级自动保留 <code>.env</code> 密钥与 <code>data/</code> 账号池及媒体数据）</div>
     <div id="repoCommitsBox" style="margin-top:10px;background:var(--bg2);border:1px solid var(--line);border-radius:9px;padding:10px 14px;font-size:12.5px"></div>
     <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
       <button onclick="upgradeNow()" id="btnRepoPull">⚡ 一键从 GitHub 在线更新并重启</button>
       <button class="ghost" onclick="loadRepoStatus(true)">🔍 立即重新检测更新</button>
-      <a id="repoCommitsLink" href="https://github.com/czg86389-hub/muse2api/commits/main" target="_blank" class="btnlike ghostlike" style="padding:7px 13px;font-size:12.5px">查看 GitHub 完整提交记录 ↗</a>
+      <a id="repoCommitsLink" href="https://github.com/PLFENG/muse2api/commits/main" target="_blank" class="btnlike ghostlike" style="padding:7px 13px;font-size:12.5px">查看 GitHub 完整提交记录 ↗</a>
     </div>
   </div>
 
@@ -1514,7 +1514,7 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
 </main>
 
 <footer style="max-width:1280px;margin:18px auto 32px;padding:12px 24px;text-align:center;color:var(--muted);font-size:12px;border-top:1px solid var(--line)">
-  <span>开源仓库：<a href="https://github.com/czg86389-hub/muse2api" target="_blank" style="color:var(--acc);text-decoration:none">GitHub · muse2api</a></span>
+  <span>开源仓库：<a href="https://github.com/PLFENG/muse2api" target="_blank" style="color:var(--acc);text-decoration:none">GitHub · muse2api</a></span>
 </footer>
   </div>
 </div>
@@ -1636,9 +1636,9 @@ const I18N_EN = {
   "账号或任务正在使用中，请稍后重试 (HTTP 409)": "The account or task is busy; retry later (HTTP 409)",
   "muse2api · 账号池控制台": "muse2api · Account Pool Console",
   "Muse 网页额度 · 反代 API": "Muse web quota · Reverse-proxy API",
-  "打开 GitHub 开源仓库 (https://github.com/czg86389-hub/muse2api)": "Open the GitHub repository (https://github.com/czg86389-hub/muse2api)",
+  "打开 GitHub 开源仓库 (https://github.com/PLFENG/muse2api)": "Open the GitHub repository (https://github.com/PLFENG/muse2api)",
   "GitHub 仓库": "GitHub repo",
-  "查看官方仓库最新版本状态与更新通知": "View the latest version status and update notices from the official repository",
+  "查看我的 Fork 仓库最新版本状态与更新通知": "View the latest version status and update notices from the my fork repository",
   "版本检测": "Version check",
   "服务": "Service",
   "账号": "Accounts",
@@ -1646,9 +1646,9 @@ const I18N_EN = {
   "自动刷新": "Auto refresh",
   "粘贴 API Key": "Paste API Key",
   "保存": "Save",
-  "检测到 muse2api 官方仓库发布了新版本更新！": "A new muse2api version has been released in the official repository!",
+  "检测到我的 Fork 仓库（PLFENG/muse2api）发布了新版本更新！": "A new muse2api version has been released in the my fork repository!",
   "新版本": "New version",
-  "官方仓库已有新功能或性能优化提交，点击右侧按钮即可一键在线升级（自动保留本地 .env 密钥与账号池数据）。": "The official repository has new features or performance improvements. Click the button on the right to upgrade online in one step (your local .env keys and Account Pool data are kept).",
+  "我的 Fork 仓库已有新功能或性能优化提交，点击右侧按钮即可一键在线升级（自动保留本地 .env 密钥与账号池数据）。": "The my fork repository has new features or performance improvements. Click the button on the right to upgrade online in one step (your local .env keys and Account Pool data are kept).",
   "⚡ 一键在线升级并重启": "⚡ Upgrade online and restart",
   "查看更新内容": "View changes",
   "暂不提醒": "Remind me later",
@@ -1958,14 +1958,14 @@ const I18N_EN = {
   "点击顶部一键升级": "click the one-click upgrade at the top",
   "当前已部署版本：": "Currently deployed: ",
   "（Commit:": " (Commit:",
-  "） · GitHub 官方仓库最新：": ") · Latest in official GitHub repo: ",
+  "） · 我的 Fork 仓库最新：": ") · Latest in my fork repository: ",
   "）": ")",
-  "📜 官方仓库最近提交动态：": "📜 Recent commits in the official repository:",
+  "📜 Fork 仓库最近提交动态：": "📜 Recent commits in the my fork repository:",
   "暂无提交记录": "No commits yet",
   "🔔 检测到新版本更新！": "🔔 A new version is available!",
-  "✓ 当前已是官方仓库最新版本": "✓ You are on the latest version of the official repository",
+  "✓ 当前已是 Fork 仓库最新版本": "✓ You are on the latest version of the my fork repository",
   "待鉴权": "Awaiting auth",
-  "确定立即从 GitHub 官方仓库 (czg86389-hub/muse2api) 拉取最新代码并自动重启服务吗？\n\n（注：本地 .env 密钥、账号池 Cookie 和已生成的媒体文件均会自动保留，不受任何影响）": "Pull the latest code from the official GitHub repository (czg86389-hub/muse2api) and restart the service now?\n\n(Note: your local .env keys, account pool cookies and generated media files are preserved automatically and will not be affected)",
+  "确定立即从 我的 Fork 仓库 (PLFENG/muse2api) 拉取最新代码并自动重启服务吗？\n\n（注：本地 .env 密钥、账号池 Cookie 和已生成的媒体文件均会自动保留，不受任何影响）": "Pull the latest code from the my fork repositorysitory (PLFENG/muse2api) and restart the service now?\n\n(Note: your local .env keys, account pool cookies and generated media files are preserved automatically and will not be affected)",
   "正在在线更新…": "Updating…",
   "更新完成": "Update complete",
   "正常": "OK",
@@ -2040,7 +2040,7 @@ const I18N_EN = {
 /* 含富文本的块：data-i18n="key" → 英文 innerHTML（须保留原有子元素的 id/class/属性） */
 const I18N_EN_HTML = {
   "extension-upgrade-notice": "<b>Important: manually upgrade the extension to 1.0.3</b><br>Updating the service does not update unpacked extensions. Replace files in the original folder and click Reload at <code>chrome://extensions</code> or <code>edge://extensions</code>, separately for each browser profile.<br><a href=\"/admin/extension\">Download extension 1.0.3</a>; upgrade the userscript to 1.1.2.",
-  "repo-status-desc": "Comparing your local version with the latest version in the official GitHub repository… (online upgrades keep your <code>.env</code> keys and the <code>data/</code> Account Pool and media data)",
+  "repo-status-desc": "Comparing your local version with the latest version in the my fork repositorysitory… (online upgrades keep your <code>.env</code> keys and the <code>data/</code> Account Pool and media data)",
   "auth-banner": "\n      <b>Enter your API Key first so the page can load data</b><br>\n      <span style=\"color:var(--muted)\">\n        The API Key is this service's own \"access password\". It stops other people from using your Muse account quota.\n        It is <b style=\"color:var(--text)\">not</b> your Muse password. It is a random string generated at deploy time.<br>\n        Paste to verify and use the key on this page. Click Save or press Enter to remember it in this browser.\n      </span>\n    ",
   "model-names-hint": "\n        Model names: <code>muse-spark</code> (chat/code), <code>muse-image</code> (images), <code>muse-video</code> (videos).\n        See the \"Integration Docs\" tab for full examples.\n      ",
   "add-account-hint": "\n        Copy the <b>muse.ai</b> cookie string from your browser and paste it here. Required cookies:\n        <code>hatch_sess</code>. <code>hatch_vml</code> is an optional workspace token and does not block import.\n        For batch import, put one account per line in the format <code>label | cookie string</code> (label is optional).\n      ",
@@ -2134,7 +2134,7 @@ const I18N_EN_PATTERNS = ([
   ["任务 (.*?) · 已等待 (\\d+)s（视频通常 60–120 秒）…", "Task $1 · waited $2s (videos usually take 60–120 seconds)…"],
   ["🔔 发现新版本 (\\S+) \\((.*)\\)", "🔔 New version $1 available ($2)"],
   ["发现新更新 \\((.*)\\)", "Update available ($1)"],
-  ["🔔 官方仓库发布了新更新 \\((.*?)\\)：(.*)", "🔔 The official repository has a new update ($1): $2"],
+  ["🔔 我的 Fork 仓库发布了新更新 \\((.*?)\\)：(.*)", "🔔 The my fork repository has a new update ($1): $2"],
   ["✓ 已是最新 (\\S+) \\((.*)\\)", "✓ Up to date $1 ($2)"],
   ["(.*) · 已是最新", "$1 · Up to date"],
   ["✨ 当前版本核心特性 \\((.*)\\)：", "✨ Key features of this version ($1):"],
@@ -2580,28 +2580,30 @@ async function queryQuota(aid, btn){
 
 /* ================= 有效期显示 ================= */
 function expiryBadge(a){
-  const ts = a && a.expires_at;
-  if (!ts) return '<span class="badge mute" title="未记录有效期">未知</span>';
+  // 主徽标显示真正决定要不要重新登录的 hatch_sess（约 30 天，持 One-Tap 时自动续签）；
+  // hatch_vml 是约 48h 自动续租的工作区租约，单独列在副行，不再把 48h 租约误显示成登录剩 2 天。
+  const ts = a && (a.sess_expires_at || a.expires_at);
+  if (!ts) return '<span class="badge mute" title="未记录登录会话有效期">未知</span>';
   const nowSec = Math.floor(Date.now() / 1000);
-  const est = a.expires_estimated
-    ? '（按 hatch_vml 约 2 天寿命推算，未取到精确 expires）'
-    : '（VM 租约 / 登录会话实测最早到期时间）';
-  let tip = `当前租约到期：${fmtTime(ts)}${est}`;
-  if (a.sess_expires_at) tip += `\n登录会话 (hatch_sess)：${fmtTime(a.sess_expires_at)}`;
+  let tip = a.sess_expires_at
+    ? `登录会话 (hatch_sess) 到期：${fmtTime(a.sess_expires_at)}`
+    : `登录会话到期（按最早有效凭据估算）：${fmtTime(ts)}`;
+  if (a.vml_expires_at || a.expires_at) tip += `\n工作区租约 (hatch_vml)：${fmtTime(a.vml_expires_at || a.expires_at)}${a.expires_estimated ? '（约48h，按导入时间估算）' : '（约48h租约）'}，使用或保活时自动续租`;
   if (a.onetap_expires_at) tip += `\n免密续签令牌 (One-Tap)：${fmtTime(a.onetap_expires_at)}`;
   else if (a.one_tap_ready) tip += `\n免密续签令牌 (One-Tap)：已就绪`;
   const left = ts - nowSec;
   if (left <= 0) return `<span class="badge bad" title="${esc(tip)}">已过期</span>`;
   const days = left / 86400;
   const txt = days >= 1
-    ? `剩 ${days >= 10 ? Math.round(days) : days.toFixed(1)} 天`
+    ? `剩 ${days >= 10 ? Math.ceil(days - 1e-6) : (Math.ceil(days * 10 - 1e-6) / 10).toFixed(1)} 天`
     : `剩 ${Math.max(1, Math.floor(left / 3600))} 小时`;
-  const cls = days < 1 ? 'bad' : (days < 1.5 && !a.one_tap_ready) ? 'warn' : 'ok';
+  const cls = days < 1 ? 'bad' : ((!a.one_tap_ready && days < 7) || days < 1.5) ? 'warn' : 'ok';
   let sub = '';
-  if (a.sess_expires_at){
-    const sDays = Math.max(0, Math.round((a.sess_expires_at - nowSec) / 86400));
-    const ot = a.one_tap_ready ? ' · 免密✓' : '';
-    sub = `<div class="mono" style="font-size:10px;color:var(--muted);margin-top:2px">会话 ${sDays}d${ot}</div>`;
+  if (a.sess_expires_at) sub = `<div class="mono" style="font-size:10px;color:var(--muted);margin-top:2px">登录会话至 ${fmtTime(a.sess_expires_at)}${a.one_tap_ready ? ' · 免密✓自动续' : ''}</div>`;
+  if (a.vml_expires_at || a.expires_at){
+    const vLeft = (a.vml_expires_at || a.expires_at) - nowSec;
+    const vTxt = vLeft <= 0 ? '已到租期，使用或保活时自动续租' : `剩 ${(vLeft / 86400).toFixed(2)} 天`;
+    sub += `<div class="mono" style="font-size:10px;color:var(--muted);margin-top:1px">工作区租约 ${vTxt}${a.expires_estimated ? '（估算）' : ''} · 自动续租</div>`;
   }
   return `<span class="badge ${cls}" title="${esc(tip)}">${txt}</span>${sub}`;
 }

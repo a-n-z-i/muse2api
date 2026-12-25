@@ -1,0 +1,44 @@
+mock backend listening on 127.0.0.1:18610
+default geometry: {"zoom":88,"library":{"x":228,"y":102,"w":240,"h":766,"right":468,"bottom":868},"stage":{"x":468,"y":102,"w":972,"h":766,"right":1440,"bottom":868},"wireOffsetsPx":[{"type":"text","start":0,"end":0},{"type":"text","start":0,"end":0},{"type":"image","start":0,"end":0}]}
+PASS: docked node library never covers the stage; 4 nodes / 3 links fit 1440 and every wire lands exactly on its output→input sockets
+captured canvas-01-pipeline-idle-1440.png
+PASS: infinite pan via Hand / Space+drag / middle mouse; wheel zoom 88% -> 145% -> 88%; fit restores exact framing
+PASS: library create → type mismatch rejected → valid link → hover × → reconnect → cascade delete → Ctrl+Z/Ctrl+Y restore and redo
+PASS: double-click rename + accent colour customisation with per-step undo/redo
+captured canvas-02-chat-streaming-1440.png
+captured chat (stream): {"stream":true,"messages":1,"partialObserved":"你好， muse-spark · 流式 SSE · 3 字"}
+PASS: chat node SSE partial → final → error event keeps partial + reason → toggle non-stream returns complete reply
+whole workflow wall time ms: 8215
+captured canvas-03-pipeline-complete-1440.png
+captured workflow requests: {"chatStream":true,"image":{"model":"muse-image-2.0","promptChars":47,"size":"16:9"},"video":{"model":"muse-video-2.0","duration":8,"size":null,"images":1,"imageBytes":471531}}
+PASS: Run workflow executes chat → text-to-image → image-to-video; generated still feeds the video node through the loopback-only media IPC
+PASS: v2 autosave restores workflow, chat history, generated media and node statuses after reload
+PASS: video node switched to 文生视频 → duration 10 / size 16:9 / no images → result rendered
+captured canvas-04-image-edit-1440.png
+PASS: image edit sends explicit resolution: default auto→3K reference-aspect, 9:16→3K, 4K, custom 1600×2400 override + pixel caption/upscale disclosure; invalid pixels rejected locally; original-only & ratio switch consistent
+captured canvas-05-image-to-video-1440.png
+PASS: image-to-video template → upload first-frame asset → /v1/videos (images=1, auto ratio, duration 8) → rendered
+captured canvas-06-narrow-1221.png
+1221 layout: {"zoom":67,"lib":{"x":228,"y":102,"w":240,"h":766,"right":468,"bottom":868},"stage":{"x":468,"y":102,"w":753,"h":766,"right":1221,"bottom":868}}
+captured canvas-07-narrow-1120.png
+1120 layout: {"zoom":74,"lib":{"x":228,"y":102,"w":62,"h":586,"right":290,"bottom":688},"stage":{"x":290,"y":102,"w":830,"h":586,"right":1120,"bottom":688}}
+captured canvas-08-docked-library-open-1120.png
+PASS: 1221 keeps docked library; 1120 auto-folds to a rail and expands into a real layout column without covering nodes
+captured canvas-09-quick-add-1440.png
+PASS: double-click blank opens focused searchable quick-add; Enter creates at cursor; Esc closes; undo removes it
+captured canvas-10-marquee-multiselect-1440.png
+captured canvas-11-multiselect-pasted-1440.png
+PASS: marquee multi-select → group drag → undo; Ctrl+D copies selection; Ctrl+C/V clones nodes + internal links; Delete/undo/redo consistent
+PASS: drag plugged input → re-route to another compatible node; invalid drop restores original; drop on blank disconnects; all undo/redoable
+captured canvas-12-groups-1440.png
+PASS: Ctrl+G group → rename → colour → drag title moves all members → corner resize → dissolve keeps nodes → undo/redo intact
+export file: {"suggested":"灵感流水线.muse2api-flow.json","bytes":2459,"nodes":4,"edges":3,"groups":1}
+captured canvas-13-imported-workflow-1440.png
+PASS: native Save-dialog export writes portable workflow; invalid file rejected cleanly; import restores nodes/links/groups/custom title+colour; undo/redo and v2 autosave reload verified
+captured canvas-14-output-preview-1440.png
+captured preview video: {"src":"http://127.0.0.1:18610/v1/media/mock-video.mp4","ready":4,"w":640,"h":360}
+PASS: output-preview node in library → live text mirror → generated video and image appear automatically → typed video link, autosave/reload all intact
+PASS: blank template shows empty state; shortcut loads the starter workflow
+captured requests: {"chatStreams":[true,true,false,true,true],"imageTasks":2,"imageEdits":4,"videos":[{"images":1,"size":null,"duration":8},{"images":0,"size":"16:9","duration":10},{"images":1,"size":null,"duration":8},{"images":1,"size":null,"duration":8}]}
+renderer errors: none
+CANVAS E2E PASS

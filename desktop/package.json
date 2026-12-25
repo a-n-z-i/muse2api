@@ -1,0 +1,84 @@
+{
+  "name": "muse2api-studio",
+  "productName": "Muse2API Studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Muse2API Studio — 本地优先的 AI 账号池 / 任务 / 媒体桌面工作台（仅跟随 PLFENG/muse2api）",
+  "author": "PLFENG",
+  "license": "MIT",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "icons": "node scripts/gen-icons.mjs",
+    "start": "npm run build && electron .",
+    "electron": "electron .",
+    "demo": "cross-env MUSE_DESKTOP_DEMO=1 electron .",
+    "screenshots": "node scripts/capture.mjs",
+    "smoke": "node scripts/smoke-real.mjs",
+    "smoke:login": "node scripts/smoke-login-import.mjs",
+    "smoke:proxy": "node scripts/smoke-user-proxy.mjs",
+    "smoke:canvas": "node scripts/smoke-canvas.mjs",
+    "smoke:menu": "node scripts/check-account-menu.mjs",
+    "smoke:expiry": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-account-expiry.mjs",
+    "dist:dir": "npm run build && electron-builder --dir --win"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@fluentui/react-components": "9.75.3",
+    "@tanstack/react-query": "5.108.9",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "cross-env": "^10.1.0",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "lucide-react": "1.96.0",
+    "lucide-static": "1.96.0",
+    "playwright-core": "1.66.1",
+    "png-to-ico": "3.0.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "sharp": "0.35.6",
+    "typescript": "5.9.3",
+    "vite": "8.4.6"
+  },
+  "build": {
+    "appId": "com.plfeng.muse2api.studio",
+    "productName": "Muse2API Studio",
+    "npmRebuild": false,
+    "asar": true,
+    "directories": {
+      "output": "release",
+      "buildResources": "electron/assets"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      { "from": "../app.py", "to": "backend/app.py" },
+      { "from": "../engine.py", "to": "backend/engine.py" },
+      { "from": "../store.py", "to": "backend/store.py" },
+      { "from": "../proxy.py", "to": "backend/proxy.py" },
+      { "from": "../cdp.py", "to": "backend/cdp.py" },
+      { "from": "../config.py", "to": "backend/config.py" },
+      { "from": "../generation_timing.py", "to": "backend/generation_timing.py" },
+      { "from": "../thumbnails.py", "to": "backend/thumbnails.py" },
+      { "from": "../version.json", "to": "backend/version.json" },
+      { "from": "../.env.example", "to": "backend/.env.example" },
+      { "from": "../admin.html", "to": "backend/admin.html" },
+      { "from": "../extension", "to": "backend/extension" },
+      { "from": "../tools", "to": "backend/tools" },
+      { "from": "../venv", "to": "backend/venv" },
+      { "from": "../runtime", "to": "backend/runtime" }
+    ],
+    "win": {
+      "target": [{ "target": "dir", "arch": ["x64"] }],
+      "icon": "electron/assets/icon.ico",
+      "signExecutable": false
+    }
+  }
+}

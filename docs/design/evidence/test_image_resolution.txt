@@ -1,0 +1,9 @@
+PASS: 2K/3K/4K × five aspect ratios resolve to exact even pixel targets (2048/3072/4096 long edge)
+PASS: edit auto + 3K follows reference aspect and requests real 3072x2048 pixels (not KB/file size)
+PASS: custom WxH, size=3K shorthand, bounds validation and original/tier error messages work
+PASS: legacy clients without resolution keep exact old ratio presets / keep-original behavior
+PASS: real ffmpeg wrote a 2304x3072 PNG from the 960x600 fixture and preserved upstream 960x600 in metadata
+2026-12-25 10:48:12,769 [INFO] muse2api: 【图像任务】task_0ee59f4b13144c1ebe50 已受理：类型=参考图生图/编辑 请求尺寸=auto 输出分辨率=3K 目标尺寸=3072x2048 (tier_ref) 参考图=[480x320] 纯净输出=关 用户提示词=27 字
+2026-12-25 10:48:13,230 [INFO] muse2api: 【图像任务】task_0ee59f4b13144c1ebe50 完成：目标尺寸=3072x2048 实际输出=3072x2048 尺寸策略=exact 上游原图=960x600 提示词=312 字
+PASS: async task stores resolution + exact 3072x2048 pixels/upstream 960x600, response size is actual WxH not KB
+IMAGE RESOLUTION PIXEL SETTINGS REGRESSION PASS
