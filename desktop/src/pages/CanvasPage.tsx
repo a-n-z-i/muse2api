@@ -1161,7 +1161,13 @@ export function CanvasPage() {
     try {
       prompt = resolvePromptText(snapshot, what);
       if (fromImage) refs = [await resolveReference(snapshot, '起始首帧')];
-      if (fromVideo) videos = [await resolveVideoReference(snapshot)];
+      if (fromVideo) {
+        videos = [await resolveVideoReference(snapshot)];
+        // 视频生视频也可以同时带参考图（橙色「参考图输入」或节点内本地上传的 draftImage）。
+        // 之前这里只收 videos，导致接了「图片素材」的橙色线后图片根本没有进入请求体；现在一并送入 images[]。
+        const boundImage = edgesRef.current.some((e) => e.to.node === id && e.to.port === 'image');
+        if (boundImage || snapshot.draftImage?.dataUrl) refs = [await resolveReference(snapshot, '参考图')];
+      }
     } catch (e) { markInvalid(id, (e as Error).message); return false; }
     markRunning(id, started, fromVideo
       ? (action === 'extend' ? '正在提交视频续拍任务…' : '正在提交视频编辑任务…')

@@ -1,9 +1,11 @@
 # Muse2API Studio · Flow Canvas v2（创作画布）设计规范
 
-> 版本：**v2.4.3** · 2026-12-25（v2 从 0 重写于 2026-12-24；v2.1 修复输出预览缺失与图生图参数不生效；v2.2 图片输出分辨率改为可按像素设置；v2.3 画布缩放发虚修复 + 文生图/图生图批量生成；v2.4 批量参考图保真修复 + 画布视频生视频；v2.4.1 新增「视频素材」输入节点；v2.4.2 曾误移除画布「结尾续拍」；v2.4.3 已恢复并保留编辑原片/结尾续拍双模式）
+> 版本：**v2.4.4** · 2026-12-25（v2 从 0 重写于 2026-12-24；v2.1 修复输出预览缺失与图生图参数不生效；v2.2 图片输出分辨率改为可按像素设置；v2.3 画布缩放发虚修复 + 文生图/图生图批量生成；v2.4 批量参考图保真修复 + 画布视频生视频；v2.4.1 新增「视频素材」输入节点；v2.4.2 曾误移除画布「结尾续拍」；v2.4.3 已恢复并保留编辑原片/结尾续拍双模式；v2.4.4 修复视频生视频漏发参考图，支持参考图+参考视频混合送入）
 > 状态：**PASS**（实现已落盘，类型检查 / 构建 / 后端真实 ffmpeg 后处理测试 / 真实 Electron 端到端 / 重新打包 / 打包版实测全部通过）
 >
-> **v2.4.3 当前版本增补（2026-12-25）**：撤销 v2.4.2 的误移除，**完整恢复「结尾续拍」**，视频生视频保留编辑/续拍双模式，详见 §5.7-D。节点重新有 `videoAction:"edit"|"extend"`（默认 edit），画布恢复 `video-action-edit`「编辑原片 · 不续拍」/ `video-action-extend`「结尾续拍 · 往下接」切换，`runVideo` 按选择发送 `video_mode:'edit'` 或 `'extend'`。为不再混淆两种时长，界面说明明确写出：编辑原片时**时长=最终成片时长**；结尾续拍时**所选时长是新增续拍时长，最终成片=原片+续拍**（参考 5 秒 + 续拍 5 秒 → 实测 10 秒；参考 15 秒 + 续拍 15 秒预计约 30 秒，以实际上游结果为准）。原后端 edit/extend 协议一直未改。E2E v11：26 PASS、renderer errors none、20 张截图；重新打包的 v2.4.3 exe 冒烟通过，见 §9.0-v2.4.3。
+> **v2.4.4 当前版本修复（2026-12-25）**：用户截图显示视频生视频已把「图片素材」接到橙色参考图端口、把「视频素材」接到紫色参考视频端口，也选了结尾续拍，但生成时图片没有生效。根因是 `runVideo` 在 video 模式只收 `videos[]`，从未解析已接线的 `inputs.image` 或本地上传 `draftImage`，请求体没有 `images`；节点模板也只在图生视频模式渲染参考图，视频生视频下隐藏了它，所以是“线接通了但图被静默丢掉”。v2.4.4 在编辑原片/结尾续拍两种方式都把可选参考图随 `videos[]` 一起送入 `images[]`，节点内新增紧凑「参考图（可选）」区域显示绑定来源/本地预览；后端 `video_reference_order` 在 edit 与 extend 都把参考视频排第 1 个附件，混合 image+video 的提示词追加【混合参考要求】让模型实际使用参考图。详见 §5.7-E；E2E v12：26 PASS、renderer errors none、20 张截图；重新打包 exe 冒烟通过，见 §9.0-v2.4.4。
+>
+> **v2.4.3 历史增补（2026-12-25，双模式仍保留）**：撤销 v2.4.2 的误移除，**完整恢复「结尾续拍」**，视频生视频保留编辑/续拍双模式，详见 §5.7-D。节点重新有 `videoAction:"edit"|"extend"`（默认 edit），画布恢复 `video-action-edit`「编辑原片 · 不续拍」/ `video-action-extend`「结尾续拍 · 往下接」切换，`runVideo` 按选择发送 `video_mode:'edit'` 或 `'extend'`。为不再混淆两种时长，界面说明明确写出：编辑原片时**时长=最终成片时长**；结尾续拍时**所选时长是新增续拍时长，最终成片=原片+续拍**（参考 5 秒 + 续拍 5 秒 → 实测 10 秒；参考 15 秒 + 续拍 15 秒预计约 30 秒，以实际上游结果为准）。原后端 edit/extend 协议一直未改。E2E v11：26 PASS、renderer errors none、20 张截图；重新打包的 v2.4.3 exe 冒烟通过，见 §9.0-v2.4.3。
 >
 > > **v2.4.1 历史增补（2026-12-25，功能仍保留）**：用户在真实画布指出「参考视频输入」只有端口、没有可接的本地来源节点；v2.4.1 在节点库和快速添加中新增第 7 种节点「视频素材 VIDEO IN」（输入组、紫色图标、非运行）：本地上传/拖入 MP4/MOV/WebM/3GP，原生预览、文件名/大小、替换/移除，紫色 `video` 输出接视频生视频「参考视频输入」或输出预览；字节复用 IndexedDB，新类型持久化/迁移/导出清洗完成。E2E v9 26 PASS、20 张画布截图；打包版冒烟看到 7 项节点，详见 §5.7-C、§9.0-v2.4.1。
 >
@@ -271,16 +273,16 @@
 
 **诚实边界**：生成式重绘不等于像素级复刻；真实样张的包装极小字仍有模型生成的近似笔画，不能保证 OCR 逐字与参考一致。这次修掉的是规则冲突导致的整块标签消失（旧 3/8 → 新 4/4 保留）。真实只复测 n=4 海报+文案与 n=1 scoped-clean；其他商品/语言/版式概率不同，不承诺 100% 逐张服从。离线 [`tests/test_image_reference_fidelity.py`](../../tests/test_image_reference_fidelity.py) 7 组覆盖意图正反例、四类策略、提示词正负断言、异步批 n=2 回执、同步回执与 scoped-clean 批 n=2。
 
-#### B. 视频生视频上画布（v2.4 加入；v2.4.3 保留编辑原片与结尾续拍双模式）
+#### B. 视频生视频上画布（v2.4 加入；v2.4.4 保留编辑原片/结尾续拍双模式并支持参考图混合）
 
-> **当前状态（v2.4.3）**：v2.4.2 曾误移除「结尾续拍」，现已恢复并撤销该移除。视频生视频下并存 **「编辑原片 · 不续拍」`edit`** 与 **「结尾续拍 · 往下接」`extend`** 两种方式，默认 edit；节点说明分别写明时长含义：编辑原片时长为最终成片时长；结尾续拍时长为新增续拍时长，最终成片=原片+续拍。
+> **当前状态（v2.4.4）**：v2.4.2 曾误移除「结尾续拍」，v2.4.3 已恢复。视频生视频下并存 **「编辑原片 · 不续拍」`edit`** 与 **「结尾续拍 · 往下接」`extend`** 两种方式，默认 edit；节点说明分别写明时长含义：编辑原片时长为最终成片时长；结尾续拍时长为新增续拍时长，最终成片=原片+续拍。**v2.4.4 起还可在同一次请求里附加参考图（橙色端口或本地上传），与参考视频一起以 `images[] + videos[]` 送入；详见 §5.7-E。**
 
 - **数据模型**：`VideoNode.mode: 'text'|'image'|'video'`、`videoAction?: 'edit'|'extend'`（默认 `edit`，随节点自动保存并在重载后恢复）、`draftVideo?: RefAsset`（运行时）、`draftVideoId?: string`（持久化）；`VideoResult` 记 `sourceMode/videoAction`。`PORTS.video.inputs = text/image/video`，紫色视频输入与输出 `video` 同类型；`canConnect` 既有类型校验直接允许「上游视频输出→下游参考视频输入」与「→输出预览」。
 - **UI**：`VideoBody` 三个主标签 `video-mode-text/image/video`；视频生视频下第二个分段 `video-action-edit`「编辑原片 · 不续拍」/ `video-action-extend`「结尾续拍 · 往下接」（`aria-pressed` 表示当前方式，运行中禁用）。画幅固定 `auto`「跟随原片」并禁用下拉；时长下拉含 `5` 秒并支持探测出的其他 4–30 整数。`video-v2v-note` 随方式变化：编辑写明「不续拍；时长是最终成片时长，默认取原片，可手动调整」；续拍写明「原片保留在前；所选时长是新增的续拍时长（最终成片 = 原片 + 续拍），默认取原片秒数，可手动调整」。提示词标签随方式为「编辑要求 / 续拍内容」，占位提示、运行按钮（「编辑视频 / 续拍视频」）、状态行（「视频编辑 / 视频续拍」）、空态标题与结果卡（「编辑原片 / 续拍原片」）均随 action 准确变化。`RefVideoInput` 预览真实 `<video>`、替换/移除/拖放，提示 MP4/MOV/WebM/3GP ≤40MB ≤120秒，绑定上游时无本地移除按钮并显示 `来自 · 节点名`。三个输入端口时 `.c-node-body.inputs-3` 70px 顶部留白。
 - **本地文件与持久化**：[`desktop/src/canvas/assets.ts`](../../desktop/src/canvas/assets.ts) `ACCEPTED_VIDEO_TYPES`、`readVideoAsset` 归一并校验 MIME、40 MiB 上限、data URL；`cacheVideoAsset/readCachedVideoAsset/pruneCachedVideoAssets` 用 IndexedDB `muse2api_canvas_video_drafts/clips`。`serializeNodes` 只把 `draftVideoId` 写进 localStorage（5MB 视频→约 7MB Base64 会撑爆配额并丢掉整个存档）；`normalizeGraphData` 校验 id 与 data URL，并把 video 节点 `videoAction` 归一为 `'extend'` 或默认 `'edit'`；`nodesForExport` 剥离 `draftVideo/draftVideoId`；`CanvasPage` 挂载后按 id 异步回填并清理孤儿。E2E 验证 autosave JSON 不含 `data:video`，reload 后预览/模式/action/结果恢复。
-- **执行**：`runVideo` video 模式解析本地 `draftVideo.dataUrl` 或上游 `video` 端口；`asVideoReferenceDataUrl` 对上游 URL 调 `window.museDesktop.readMediaVideoDataUrl(pathname)`，空/运行中/失败分别报明确中文原因；请求体 `{model,prompt,duration,videos:[参考视频dataURL],video_mode:action}`，`action` 由当前所选方式决定（`edit` 或 `extend`），不带 `size`/`images`。上游 `<video onLoadedMetadata>` 探测 `Math.round(seconds)` 夹到 4–30 写回节点时长；用户可手改。编辑原片时该时长是最终成片时长；续拍时是原片之后新增的时长。结果卡标明「编辑原片/续拍原片」，成品可继续作为上游喂下游视频节点。
+- **执行**：`runVideo` video 模式解析本地 `draftVideo.dataUrl` 或上游 `video` 端口；`asVideoReferenceDataUrl` 对上游 URL 调 `window.museDesktop.readMediaVideoDataUrl(pathname)`，空/运行中/失败分别报明确中文原因；请求体 `{model,prompt,duration,videos:[参考视频dataURL],video_mode:action}`，`action` 由当前所选方式决定（`edit` 或 `extend`），不带 `size`；v2.4.4 起若有参考图则同时带 `images:[参考图dataURL]`，没有则省略 `images`（见 §5.7-E）。上游 `<video onLoadedMetadata>` 探测 `Math.round(seconds)` 夹到 4–30 写回节点时长；用户可手改。编辑原片时该时长是最终成片时长；续拍时是原片之后新增的时长。结果卡标明「编辑原片/续拍原片」，成品可继续作为上游喂下游视频节点。
 - **IPC 安全**：`main.cjs` 的 `ipcMain.handle('media:video-data-url')`，与图片读回同样仅 `/v1/media/`、拒绝 `..`/`?#换行`、`redirect:'error'`、仅当前后端 origin，另限视频 MIME `video/(mp4|quicktime|webm|3gpp)`、声明或实际 >40 MiB 拒绝；preload 暴露 `readMediaVideoDataUrl`，`bridge.ts` 加类型，`test_desktop_security.py` 守卫 handler/preload/bridge/素材校验。本版未放宽该边界。
-- **自动化**：`desktop/scripts/smoke-canvas.mjs` §10b 在 v2.4.3 的 E2E v11 中覆盖双模式：两个 action 按钮都在、默认 edit、旧说明含最终成片时长；本地上传→`video_mode:'edit'`；重载后 action 与两个入口仍恢复；切「结尾续拍」→`aria-pressed` 切换、说明含新增续拍时长/成片=原片+续拍、按钮和状态变为续拍→POST `video_mode:'extend'`、参考字节一致、无 size/images→渲染续拍成片并标「续拍原片」→自动保存节点与结果均为 extend；下游视频节点默认 edit 且仍可选择 extend。当前结果见 §5.7-D 与 §9.0-v2.4.3。`probe-real-v2v-canvas.mjs` 恢复编辑+续拍两阶段真实验证脚本（本次未再花真实额度运行）。
+- **自动化**：`desktop/scripts/smoke-canvas.mjs` §10b 在 v2.4.3 的 E2E v11 中覆盖双模式：两个 action 按钮都在、默认 edit、旧说明含最终成片时长；本地上传→`video_mode:'edit'`；重载后 action 与两个入口仍恢复；切「结尾续拍」→`aria-pressed` 切换、说明含新增续拍时长/成片=原片+续拍、按钮和状态变为续拍→POST `video_mode:'extend'`、参考字节一致、无 size（v11 当时未含 `images`，v2.4.4 的混合参考见 §5.7-E）→渲染续拍成片并标「续拍原片」→自动保存节点与结果均为 extend；下游视频节点默认 edit 且仍可选择 extend。当前结果见 §5.7-D 与 §9.0-v2.4.3。`probe-real-v2v-canvas.mjs` 恢复编辑+续拍两阶段真实验证脚本（本次未再花真实额度运行）。
 
 #### C. v2.4.1：补齐「视频素材」输入节点（2026-12-25）
 
@@ -310,6 +312,31 @@
 **验证（真实执行）**：`npm run typecheck` exit 0；`npm run build` 成功（JS `index-C5aj_jsG.js` 971.22 kB、CSS `index-CG_fmY0X.css` 102.91 kB）；`node scripts/smoke-canvas.mjs` → [`evidence/canvas-e2e-v11.txt`](evidence/canvas-e2e-v11.txt) **exit 0、26 条 PASS、renderer errors none、20 张画布截图、CANVAS E2E PASS**；`npm run dist:dir` 后 [`evidence/package-v2.4.3-integrity.txt`](evidence/package-v2.4.3-integrity.txt) **INTEGRITY PASS**，真实 exe 冒烟 [`evidence/packaged-smoke-v11.txt`](evidence/packaged-smoke-v11.txt) **exit 0、renderer errors none**。
 
 **边界**：恢复的是画布 UI、节点状态、请求分支与对应测试；后端提示词/引擎未改。真实付费 edit/extend 成功证据仍为 v2.4 同一后端路径（见 §9.0-v2.4 与协议文档证据二，两阶段各消耗一次真实额度）；本轮未再花真实额度重跑付费探针。延长时长仍由上游实际输出决定，15 秒原片 + 续拍 15 秒约 30 秒是按“原片+新增”规则推算，未专门用 15 秒参考片计费验证。
+
+#### E. v2.4.4：视频生视频修复——接了图片素材/本地上传参考图却未加入生成（2026-12-25）
+
+**现象（用户截图）**：画布上「图片素材」（一名穿黑色礼服的人物）的橙色输出接到「视频生成」节点的「参考图输入 ← 图片素材」；「视频素材」的紫色输出接到「参考视频输入 ← 视频素材」；文本提示写明「按照视频结尾继续续接拍摄，可以出现或者其他人或物…」；方式选「结尾续拍 · 往下接」。节点只显示参考视频预览，实际生成时上传的图片没有参与。
+
+**根因定位（逐层核对）**：
+1. **前端请求体丢掉图片（直接原因）**：[`CanvasPage.tsx`](../../desktop/src/pages/CanvasPage.tsx) `runVideo` 原逻辑只写 `if (fromImage) refs=[await resolveReference(...)]`、`if (fromVideo) videos=[await resolveVideoReference(...)]`；`fromVideo` 分支完全没有读取 `inputs.image` / `snapshot.draftImage`，所以 `refs=[]`，`if (refs.length) body.images=refs` 永远不执行。视频生视频的 POST 只有 `videos`、`prompt`、`duration`、`video_mode`，没有 `images`。橙色线在画面上接通并不代表请求里有图。
+2. **界面在视频模式隐藏参考图**：[`CanvasNode.tsx`](../../desktop/src/canvas/CanvasNode.tsx) `VideoBody` 只在 `mode==='image'` 时渲染 `RefImageInput`（起始首帧），`mode==='video'` 只渲染 `RefVideoInput`。接线后用户看不到任何图片预览/来源，也没有提示图片被忽略，形成“看起来生效、实际不生效”的静默失败。
+3. **后端混合顺序缺口（次生问题）**：[`app.py`](../../app.py) `create_video` 原来只在 `video_mode` 为 `edit/restyle/编辑` 时调用 `videos_first`；`extend` 若同时收到 `images`+`videos`，附件顺序是图片在前、视频在后，而 muse.ai 会把第一个附件当作底片/起始画面，可能让参考图顶替参考视频，导致续拍/编辑的底片错误。后端本身一直支持混合参考，`build_video_prompt` 也能描述多种附件，但对混合上传没有明确要求模型必须使用参考图。
+
+**修复**：
+1. **请求体同时带图与视频**：`runVideo` 在 `fromVideo` 分支先解析必需参考视频；若橙色 `image` 端口有连线（`edgesRef` 中存在 `to.node===id && to.port==='image'`）或 `snapshot.draftImage?.dataUrl` 存在，则调用 `resolveReference(snapshot,'参考图')` 取绑定上游图片（图片节点生成的 URL 经 `asReferenceDataUrl`→`media:data-url` 回读）或本地 data URL，填入 `refs`，最终请求 `{model,prompt,duration,videos:[参考视频],images:[参考图],video_mode:'edit'|'extend'}`。上游图像节点在线但还没有输出时会抛出明确中文原因并阻止运行（不静默丢图、不消耗额度）。未接参考图且无本地参考图时 `refs` 为空，不发送 `images`，旧行为不变。图生视频/文生视频逻辑未动。
+2. **界面可见、可本地补充**：`VideoBody` 的 `fromVideo` 分支在参考视频/方式说明之后新增 `data-testid="video-image-ref-section"` 的「参考图（可选）」区域，复用橙色 `RefImageInput`（绑定预览 `bound-ref-preview`、来源标注「来自 · 图片素材」/「来自 · 上游图像」、空态 dropzone、本地预览可替换/移除、`ref-file-input`）。标签右侧显示「来自 · 图片素材」/「本地上传」/「可接图片素材或本地上传」。`data-testid="video-image-note"` 写明：连了图片素材或在这里上传，会随本次请求一起送入，作为主体、人物、商品、场景或风格参考，与参考视频同时生效；不用也可留空。CSS `.c-video-image-ref` 用紧凑高度（预览 88px、等待 54px、dropzone 58px）控制节点高度。本地参考图保存在节点 `draftImage`，随 localStorage 自动保存并重载恢复；依旧不把大视频字节写进 localStorage。
+3. **后端顺序与混合参考提示**：[`app.py`](../../app.py) 新增 `_VIDEO_REFERENCE_FIRST_MODES = {edit,restyle,编辑,extend,continue,续拍,延长}` 与 `video_reference_order(mode, refs, kinds)`；`create_video` 用它替代只对 edit 排序的旧条件。参考视频始终排为第 1 个附件（`@Video1`），参考图排后（`@Image1…`），底片/续拍原片仍是视频。`build_video_prompt` 在 `kinds` 同时含 `video` 与 `image` 时追加：**「混合参考要求：@ImageN（[图N]）… 与参考视频是同一批附件，必须同时纳入本次生成，不得忽略、丢弃或只把参考图当作文本描述。参考视频按上面的方式处理；参考图中的主体、人物、服装、商品、场景或风格特征须按用户要求实际出现在结果中（参考图是附加参考，不得让它顶替参考视频作为底片或成片，也不得把参考图原样当视频返回）」**。具体用途仍以用户提示词为准；纯视频/纯图片/文生视频不带该句。
+4. **未改动的边界**：仍走原 `/v1/videos` 的 `images[]`、`videos[]`、`video_mode` 字段，无新端点、无新依赖、无额度策略变化。前后端仍各自做既有的大小/MIME/数量校验（参考素材合计最多 10 个、单个 ≤40 MiB、合计 ≤100 MiB、视频 ≤120 秒）。
+
+**验证（离线/真实 Electron，零真实额度）**：
+- **后端单测**：扩展 [`tests/test_muse_v2_models.py`](../../tests/test_muse_v2_models.py) 第 5 组：`video_reference_order` 在 edit/extend/中文别名均把 video 排第一、未指定模式保持原顺序；混合 extend/edit 提示含对应编辑/续拍指令、`@Video1` 第1个附件（视频）、`@Image1` 第2个附件（图片）与「混合参考要求」；纯图片与纯视频不追加混合句。exit 0。
+- **后端路由回归**：新增 [`tests/test_video_mixed_references.py`](../../tests/test_video_mixed_references.py)，用标准库 ASGI Client 真实走 `POST /v1/videos` → 任务轮询（仅把媒体规范化与生成 worker 换成本地假实现，无账号/网络/Chromium/计费）。`extend` 与 `edit` 传入 `images=[图片] + videos=[视频]`，断言 worker 最终 `reference_images == [视频, 图片]`、任务 `api_prompt` 中视频为附件1/图片为附件2且含续拍或编辑指令+混合参考要求；纯视频 extend 与纯文本文生视频保持原样。exit 0。
+- **画布 E2E**：[`desktop/scripts/smoke-canvas.mjs`](../../desktop/scripts/smoke-canvas.mjs) §10b：图片素材→视频节点橙色端口，切视频生视频后断言「参考图（可选）」绑定预览存在、来源「来自 · 图片素材」、说明含「一起送入」；本地上传参考视频后切到编辑/续拍，分别验证 `images[0]` 与上传 PNG 的 data URL **逐字节相同**、`videos[0]` 与上传 MP4 **逐字节相同**、`video_mode` 分别为 `edit`/`extend`、无 `size`，编辑与续拍成片正常渲染，重载后绑定参考图、动作、结果都在；下游无参考图节点断言 `!('images' in req)`。§10c：视频素材节点连到视频节点后，再在视频节点内本地上传参考图，断言 `images[0]` 为该 PNG、`videos[0]` 为视频素材字节，自动保存含小 `draftImage` 与 `draftVideoId` 且不含 `data:video`，重载后本地参考图预览、视频素材预览、紫色连线、结果全部恢复。结果：**exit 0、26 条 PASS、renderer errors none、20 张画布截图、CANVAS E2E PASS**，原始输出 [`evidence/canvas-e2e-v12.txt`](evidence/canvas-e2e-v12.txt)。
+- **打包与真实 exe 冒烟**：[`evidence/package-v2.4.4-integrity.txt`](evidence/package-v2.4.4-integrity.txt) 核对 asar JS/CSS、main/preload、后端源码与仓库一致并含新标记与 `video_reference_order`；[`evidence/packaged-smoke-v12.txt`](evidence/packaged-smoke-v12.txt) 真实新 exe exit 0，切入视频生视频确认双模式与「参考图（可选）」区域出现，默认模板中上游图像节点未产出时显示等待提示。详见 §9.0-v2.4.4。
+
+- **真实付费上游复核（一次真实 extend 混合请求）**：新打包版运行实例 `127.0.0.1:18610`，仅用本机认证 API 提交 `model:muse-video-2.0, duration:5, video_mode:"extend", videos:[5秒橙底双玻璃杯 MP4], images:[深色罐装商品 real-canvas-asset-0.jpg]`。任务 `task_1c7d9f673e934707ac03` 84.4 秒 `completed`，输出 `4a2a7fc331c24b7ea0bf2791a649dc38.mp4` 1,667,292 B、H.264 High 720×720、24fps、AAC、**5.00 秒**。`api_prompt` 实测含「1 张图片、1 段视频」「[视频1] / @Video1 是第 1 个附件（视频），[图1] / @Image1 是第 2 个附件（图片）」、续拍指令与完整【混合参考要求】。抽帧：0.2s 保持原橙底双玻璃杯；2.5s 深色瓶盖/罐口从画面下方进入；4.5s 整只深色玻璃罐完整出现在双杯前方，黑色瓶盖、白色标签与标签上的汉字清晰可辨，外观与参考图一致——**真实上游确实接收并使用了同时上传的参考图**。证据 [`evidence/real-video-mixed-extend-2026-12-25.json`](evidence/real-video-mixed-extend-2026-12-25.json)、抽帧 [`evidence/real-video-mixed-extend-frames/contact-sheet.png`](evidence/real-video-mixed-extend-frames/contact-sheet.png)。
+
+**边界**：请求侧“图片未发送”的根因已由代码、单测、真实 `/v1/videos` 路由、真实 Electron E2E、重新打包 exe 冒烟与一次真实付费混合续拍六层确认。真实付费仅测了这一组「商品参考图 + 5 秒参考视频 → extend」案例，模型对其他人像/商品/复杂提示的服从度、标签小字逐字准确性不保证；**本次混合续拍界面所选 5 秒，成片为 5.00 秒，并未出现纯视频续拍曾见的 5+5→10 秒叠加**，说明混合参考时上游时长行为可能与纯视频续拍不同，成片时长以实际上游返回为准，前端仍提交所选 duration。未再付费实测 edit 混合模式（由同一路由与提示词测试覆盖）。
 
 ## 6. 交互规范（可当用户手册）
 
@@ -428,7 +455,22 @@
 
 ## 9. 验证与交付证据（均为本轮真实执行）
 
-### 9.0-v2.4.3 当前最终轮交付证据（2026-12-25，v2.4.3 恢复续拍）
+### 9.0-v2.4.4 当前最终轮交付证据（2026-12-25，v2.4.4 混合参考修复）
+
+| 检查 | 执行 | 结果 |
+|---|---|---|
+| 后端语法 / 单测 | `py_compile app.py`、`tests/test_muse_v2_models.py` | exit 0；排序 edit/extend 同时把视频放首位；混合提示含 `@Video1`第1、`@Image1`第2 与混合参考要求；纯视频/纯图不变 |
+| 后端路由回归 | `tests/test_video_mixed_references.py`（真实 `/v1/videos` + 假生成 worker） | exit 0；edit/extend 混合请求 `reference_images == [video,image]`，任务 `api_prompt` 含两类素材用途；纯视频 extend、纯文本文生视频不变 |
+| **真实付费混合续拍** | 新打包版后端 `POST /v1/videos`（真实账号，一次 extend；`real-canvas-asset-0.jpg` + `v2v_ref_glasses.mp4`） | `task_1c7d9f673e934707ac03` 84.4s completed；输出 720×720 / 24fps / 5.00s，1,667,292 B；0.2s 双玻璃杯 → 2.5s 罐口进入 → 4.5s 深色罐装商品完整出现且标签与参考图一致；`api_prompt` 视频附件1、图片附件2并含混合参考要求；证据 `real-video-mixed-extend-2026-12-25.json` + `real-video-mixed-extend-frames/` |
+| 类型检查 / 构建 | `npm run typecheck`、`npm run build` | exit 0；dist `index-CIiX_sys.js` 972.10 kB、`index-DK0mZ7cp.css` 103.18 kB |
+| 画布 E2E | `node scripts/smoke-canvas.mjs` → [`evidence/canvas-e2e-v12.txt`](evidence/canvas-e2e-v12.txt) | **exit 0，26 条 PASS、renderer errors none、CANVAS E2E PASS、20 张画布截图**；绑定图片素材与本地参考图均在 edit/extend 请求中字节一致，重载恢复，视频素材/双模式/响应式等回归全过 |
+| 重新打包 / 一致性 | `npm run dist:dir` → [`evidence/package-v2.4.4-integrity.txt`](evidence/package-v2.4.4-integrity.txt) | exe 251,267,072 B（mtime 2026-12-25 16:29:35）；asar JS `index-CIiX_sys.js` 972,103 B sha256_16 `929f1beb121d8e38`、CSS `index-DK0mZ7cp.css` 103,182 B `30fb0cf325cb4d17`、index.html `0f98496394aaf537` 与 dist 逐字节一致；main/preload 与源码一致；包内 `app.py` 220,570 B `5e7495d723e6b1b7`（含 `video_reference_order`、混合参考要求）与 engine/store/config 均与源码一致；bundle 含 `video-image-ref-section`、`video-image-note`、双 action 按钮，CSS 含 `.c-video-image-ref`；**INTEGRITY PASS** |
+| 打包版冒烟 | `node scripts/smoke-packaged.mjs` → [`evidence/packaged-smoke-v12.txt`](evidence/packaged-smoke-v12.txt) | 真实新 exe exit 0、renderer errors none；视频生视频默认编辑、两个 action 按钮与切换续拍后的按钮/状态/说明均正确；可见「参考图（可选）」区域并显示上游「图像生成」尚未产出时的等待提示；节点库7项、批量/IPC 白名单/will-change auto 等继续 PASS；退出后端口释放 |
+| 新实例恢复 | 重启新 exe | 新版 exe `Muse2API Studio.exe`（251,267,072 B，mtime 2026-12-25 16:29:35）PID 23196 运行；后端 `pythonw.exe` PID 14228；`/healthz {"status":"ok"}`、`/readyz {"status":"ready","accounts":2,"browser_running":false}` |
+
+> v2.4.4 边界：请求侧“图片未发送”的根因已由代码、单测、真实 `/v1/videos` 路由、真实 Electron E2E、重新打包 exe 冒烟与一次真实付费混合续拍确认。真实样片证明参考图商品确实进入成片；但只测了这一个商品+视频组合，其他人物/商品和复杂提示的落片稳定性不保证。该次混合续拍（界面选 5 秒）输出 5.00 秒，未复现纯视频续拍 5+5→10 秒的叠加，混合场景时长以实际上游为准。真实付费 edit/extend（纯视频）历史证据仍为 v2.4 的 `task_f873e75ecca7450d9936` / `task_b8d7ba8f94d74adb8341`。
+
+### 9.0-v2.4.3 历史轮次交付证据（2026-12-25，v2.4.3 恢复续拍；后续由 v2.4.4 扩展混合参考）
 
 | 检查 | 执行 | 结果 |
 |---|---|---|
@@ -583,8 +625,8 @@
 | `desktop/src/pages/CanvasPage.tsx` | 核心：视口变换与 Fit、滚轮缩放锚点、抓手中键空格平移、节点拖拽、框选、多选、复制粘贴剪切、分组生成/缩放/移动/解散/复制、连线/改接/断线状态机、撤销重做快照、快捷键、自动保存、模板/导入确认、导出调用、拓扑执行器、对话 SSE、图像/视频轮询、结果回读 |
 | `desktop/src/styles/canvas.css` | v1 原始规则 + 文末 v2 覆盖层（停靠布局、石墨皮肤、分组、快速添加、工具条、选中态等） |
 | `desktop/src/lib/bridge.ts`、`desktop/electron/preload.cjs`、`desktop/electron/main.cjs` | 仅暴露 `exportWorkflowFile(suggestedName, content)` → `workflow:export`；主进程拥有保存对话框与写盘路径；既有 `media:data-url`、`api:stream` 继续服务 |
-| `desktop/scripts/smoke-canvas.mjs` | 真实 Electron E2E（v2.4.3：26 条 PASS、20 张画布截图），含图生图参数/分辨率、批量文生图/图生图、视频素材与编辑专用视频生视频、旧续拍存档迁移、预览节点、响应式/分组/撤销/导入导出 |
-| `desktop/scripts/smoke-packaged.mjs` | 真实打包 exe 冒烟（临时 profile）+ 3 张截图；门禁 `.canvas-world` 计算样式 `will-change=auto`、批量控件默认/选项、视频生视频实际切入后默认编辑、点击可切换结尾续拍且按钮/状态/说明对应、后端 `n=9` 提前拒绝 |
+| `desktop/scripts/smoke-canvas.mjs` | 真实 Electron E2E（v2.4.4：26 条 PASS、20 张画布截图），含图生图参数/分辨率、批量文生图/图生图、视频素材与编辑专用视频生视频、旧续拍存档迁移、预览节点、响应式/分组/撤销/导入导出 |
+| `desktop/scripts/smoke-packaged.mjs` | 真实打包 exe 冒烟（临时 profile）+ 3 张截图；门禁 `.canvas-world` 计算样式 `will-change=auto`、批量控件默认/选项、视频生视频实际切入后默认编辑、可切结尾续拍且出现可选参考图区域（绑定上游图未产出时显示等待）、后端 `n=9` 提前拒绝 |
 | `desktop/scripts/probe-zoom-clarity.mjs` | v2.3 缩放清晰度探针（演示 profile）：同一构建注入/移除旧 `will-change:transform`，采集 64/86/116/156/210% 整屏 PNG 与节点 rect，供 `evidence/zoom/metrics.json` 计算 |
 | `tests/test_image_batch.py` | v2.3 批量协议回归（6 组，假上游 + 真实 ffmpeg）：文生图/图生图/部分失败/全失败/同步/非法 n |
 | `docs/design/evidence/zoom/`、`evidence/real-batch*-2026-12-25.json`、`evidence/package-v2.3-integrity.txt`、`evidence/packaged-smoke-v7.txt`、`evidence/canvas-e2e-v7.txt` | v2.3 可核验原始证据：缩放前后图与指标、真实两批成片元数据与哈希、包完整性、打包冒烟与画布 E2E 原文 |

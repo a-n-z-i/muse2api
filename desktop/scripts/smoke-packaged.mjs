@@ -147,7 +147,7 @@ try {
   if (canvasInfo.imageBatch !== '1' || canvasInfo.imageBatchSummary !== '单张 · 1 次生成' || canvasInfo.imageBatchOptions.join('|') !== '1 张 · 单张|2 张 · 批量|3 张 · 批量|4 张 · 批量|6 张 · 批量|8 张 · 批量') throw new Error('packaged batch image controls missing/wrong: ' + JSON.stringify({ batch: canvasInfo.imageBatch, summary: canvasInfo.imageBatchSummary, options: canvasInfo.imageBatchOptions }));
   if (canvasInfo.worldWillChange !== 'auto') throw new Error('packaged canvas still pins the world layer as a pre-rasterised compositor layer: ' + canvasInfo.worldWillChange);
   console.log('packaged canvas: zoom world layer will-change=' + canvasInfo.worldWillChange + ', batch selector default=' + canvasInfo.imageBatch + ' (' + canvasInfo.imageBatchSummary + ') — PASS');
-  // v2.4.3: 视频生视频 keeps BOTH modes (编辑原片 / 结尾续拍). Enter that mode in the packaged renderer and verify both work.
+  // v2.4.4: 视频生视频 keeps BOTH modes and the optional reference-image section. Enter that mode in the packaged renderer.
   await page.locator('.canvas-node[data-node-type="video"] [data-testid="video-mode-video"]').click();
   await page.waitForTimeout(420);
   const readV2V = () => page.evaluate(() => {
@@ -159,15 +159,24 @@ try {
       runLabel: node?.querySelector('[data-testid="run-video"]')?.textContent?.trim() || '',
       status: node?.querySelector('[data-testid="node-status"]')?.textContent?.trim() || '',
       refInput: Boolean(node?.querySelector('[data-testid="video-ref-file-input"]')),
+      imageSection: Boolean(node?.querySelector('[data-testid="video-image-ref-section"]')),
+      imageNote: node?.querySelector('[data-testid="video-image-note"]')?.textContent?.trim() || '',
+      imageWaiting: node?.querySelector('[data-testid="video-image-ref-section"] .c-ref-waiting')?.textContent?.trim() || '',
+      imageLocalInput: Boolean(node?.querySelector('[data-testid="video-image-ref-section"] [data-testid="ref-file-input"]')),
     };
   });
   const editInfo = await readV2V();
   if (editInfo.actionControls.length !== 2 || editInfo.actionControls[0].id !== 'video-action-edit' || editInfo.actionControls[0].pressed !== 'true' || editInfo.actionControls[1].id !== 'video-action-extend' || editInfo.actionControls[1].pressed !== 'false' || editInfo.actionSegments !== 1 || !editInfo.refInput || !editInfo.note.includes('不续拍') || !editInfo.note.includes('最终成片时长') || !editInfo.runLabel.includes('编辑视频') || !editInfo.status.includes('视频编辑')) throw new Error('packaged 视频生视频 edit mode missing/wrong: ' + JSON.stringify(editInfo));
+  // Default 灵感流水线 wires 图像生成 → 视频节点的橙色参考图输入, but that upstream image has not been generated in this smoke.
+  // The restored mixed-reference UI must show the optional section and a waiting state (instead of hiding/dropping it).
+  if (!editInfo.imageSection || !editInfo.imageNote.includes('一起送入') || !editInfo.imageLocalInput || !editInfo.imageWaiting.includes('等待') || !editInfo.imageWaiting.includes('输出参考图')) throw new Error('packaged 视频生视频 optional reference-image section missing/wrong: ' + JSON.stringify(editInfo));
   await page.locator('.canvas-node[data-node-type="video"] [data-testid="video-action-extend"]').click();
   await page.waitForTimeout(360);
   const extendInfo = await readV2V();
-  if (extendInfo.actionControls.length !== 2 || extendInfo.actionControls[0].pressed !== 'false' || extendInfo.actionControls[1].pressed !== 'true' || !extendInfo.note.includes('新增的续拍时长') || !extendInfo.note.includes('最终成片 = 原片 + 续拍') || !extendInfo.runLabel.includes('续拍视频') || !extendInfo.status.includes('视频续拍')) throw new Error('packaged 视频生视频 extend mode missing/wrong: ' + JSON.stringify(extendInfo));
-  console.log('packaged canvas: 视频生视频 dual-mode PASS — 编辑原片 is default (run=编辑视频, final clip length) and 结尾续拍 switches to run=续拍视频 with 成片=原片+续拍 explanation');
+  if (extendInfo.actionControls.length !== 2 || extendInfo.actionControls[0].pressed !== 'false' || extendInfo.actionControls[1].pressed !== 'true' || !extendInfo.note.includes('新增的续拍时长') || !extendInfo.note.includes('最终成片 = 原片 + 续拍') || !extendInfo.runLabel.includes('续拍视频') || !extendInfo.status.includes('视频续拍') || !extendInfo.imageSection || !extendInfo.imageNote.includes('一起送入')) throw new Error('packaged 视频生视频 extend mode missing/wrong: ' + JSON.stringify(extendInfo));
+  console.log('packaged canvas: 视频生视频 dual-mode + optional reference image PASS — 编辑原片 is default, 结尾续拍 switches to run=续拍视频 with 成片=原片+续拍 explanation, and the orange reference-image section is visible with waiting state for the ungenerated upstream image');
+  await page.locator('[data-testid="canvas-fit"]').click();
+  await page.waitForTimeout(700);
   const blocked = await page.evaluate(() => window.museDesktop.readMediaDataUrl('/admin/status'));
   if (blocked?.ok !== false) throw new Error('media:data-url allowlist did not reject non-media path');
   console.log('packaged canvas bridge: media:data-url rejects non-media path ->', JSON.stringify(blocked));

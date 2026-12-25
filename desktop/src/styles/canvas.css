@@ -695,6 +695,11 @@
 .c-video-ref-preview video { display: block; width: 100%; height: 100%; object-fit: cover; background: #050811; }
 .c-video-ref-preview .c-ref-caption { bottom: 30px; padding: 14px 8px 4px; pointer-events: none; background: linear-gradient(180deg, transparent, rgba(4, 7, 15, 0.82)); }
 .c-v2v-note { font-size: 9px; line-height: 1.55; color: #7e8da4; }
+/* v2.4.4: optional supplemental image reference inside video-to-video — same orange image language, compact preview. */
+.c-video-image-ref .c-ref-preview { height: 88px; border-radius: 9px; }
+.c-video-image-ref .c-ref-waiting { height: 54px; border-radius: 9px; }
+.c-video-image-ref .c-ref-caption { padding: 14px 8px 5px; font-size: 9px; }
+.c-video-image-ref .c-dropzone.compact { min-height: 58px; padding: 8px; }
 /* v2.4.1: 视频素材 — the local source node whose purple 视频输出 feeds 视频生视频 or 输出预览. */
 .c-asset-preview.c-video-asset-preview { height: 174px; border-color: rgba(179, 155, 255, 0.24); }
 .c-video-asset-preview video { display: block; width: 100%; height: 100%; object-fit: contain; background: #050811; }

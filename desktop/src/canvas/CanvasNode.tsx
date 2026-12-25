@@ -702,13 +702,20 @@ function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPi
         <BoundPrompt input={inputs.text || { connected: false, value: '', sourceLabel: '' }} nodeId={node.id} draft={node.draftPrompt} onUpdate={onUpdate} placeholder={promptPlaceholder} />
       </div>
       {fromVideo ? (
-        <div className="c-ref-section">
-          <div className="c-label-row"><FieldLabel>参考视频</FieldLabel><span className="c-label-note">{inputs.video?.connected ? '来自上游视频' : '本地上传'}</span></div>
-          <RefVideoInput node={node} input={inputs.video} onUpdate={onUpdate} onPickVideo={onPickVideo} label="参考视频" onProbeDuration={probeDuration} />
-          <div className="c-v2v-note" data-testid="video-v2v-note">{action === 'extend'
-            ? '接着参考视频最后一帧无缝续拍，原片保留在前；所选时长是新增的续拍时长（最终成片 = 原片 + 续拍），默认取原片秒数，可手动调整。'
-            : '按编辑要求直接改写参考视频，不续拍；画幅、构图与节奏跟随原片；时长是最终成片时长，默认取原片，可手动调整。'}</div>
-        </div>
+        <>
+          <div className="c-ref-section">
+            <div className="c-label-row"><FieldLabel>参考视频</FieldLabel><span className="c-label-note">{inputs.video?.connected ? '来自上游视频' : '本地上传'}</span></div>
+            <RefVideoInput node={node} input={inputs.video} onUpdate={onUpdate} onPickVideo={onPickVideo} label="参考视频" onProbeDuration={probeDuration} />
+            <div className="c-v2v-note" data-testid="video-v2v-note">{action === 'extend'
+              ? '接着参考视频最后一帧无缝续拍，原片保留在前；所选时长是新增的续拍时长（最终成片 = 原片 + 续拍），默认取原片秒数，可手动调整。'
+              : '按编辑要求直接改写参考视频，不续拍；画幅、构图与节奏跟随原片；时长是最终成片时长，默认取原片，可手动调整。'}</div>
+          </div>
+          <div className="c-ref-section c-video-image-ref" data-testid="video-image-ref-section">
+            <div className="c-label-row"><FieldLabel>参考图（可选）</FieldLabel><span className="c-label-note">{inputs.image?.connected ? `来自 · ${inputs.image.sourceLabel || '上游图像'}` : node.draftImage?.dataUrl ? '本地上传' : '可接图片素材或本地上传'}</span></div>
+            <RefImageInput node={node} input={inputs.image} onUpdate={onUpdate} onPickFile={onPickFile} label="参考图" />
+            <div className="c-v2v-note" data-testid="video-image-note">连了图片素材或在这里上传，会随本次请求一起送入：作为主体、人物、商品、场景或风格参考，与参考视频同时生效；不用也可以留空。</div>
+          </div>
+        </>
       ) : fromImage ? (
         <div className="c-ref-section"><div className="c-label-row"><FieldLabel>起始首帧</FieldLabel><span className="c-label-note">{inputs.image?.connected ? '来自上游图像' : '本地上传'}</span></div>
           <RefImageInput node={node} input={inputs.image} onUpdate={onUpdate} onPickFile={onPickFile} label="起始首帧" />

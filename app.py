@@ -1733,6 +1733,21 @@ def videos_first(refs: list[str], kinds: list[str]) -> tuple[list[str], list[str
     return [refs[i] for i in order], [kinds[i] for i in order]
 
 
+_VIDEO_REFERENCE_FIRST_MODES = frozenset({"edit", "restyle", "编辑", "extend", "continue", "续拍", "延长"})
+
+
+def video_reference_order(mode: str | None, refs: list[str], kinds: list[str]) -> tuple[list[str], list[str]]:
+    """视频生视频（编辑原片 / 结尾续拍）都先把参考视频排到最前。
+
+    同时上传参考视频与参考图时，muse.ai 会把第一个附件当作底片 / 起始画面：
+    编辑与续拍都必须以参考视频为底片，参考图只作为附加的主体、人物、商品或风格参考，
+    不能因为 images 先到就让图片顶替参考视频成为首帧。其他模式保持调用方传入顺序。
+    """
+    if (mode or "").strip().lower() in _VIDEO_REFERENCE_FIRST_MODES:
+        return videos_first(refs, kinds)
+    return refs, kinds
+
+
 _CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
 _ZH_META_STRIP_RE = re.compile(
     r"【画面文字规则】[^\n]*|"
@@ -1790,6 +1805,15 @@ def build_video_prompt(r: VideoRequest, kinds: list[str] | None = None) -> str:
     mode_note = video_mode_instruction(r.video_mode, kinds)
     if mode_note:
         reference_instruction = f"{reference_instruction}；{mode_note}"
+    if "video" in kinds and "image" in kinds:
+        # 视频生视频同时带参考图：图片已随请求上传，提示词也必须明确要求模型把它纳入结果，
+        # 否则模型容易只改/续拍视频而把同时上传的参考图当无关附件。具体用途仍以用户提示词为准。
+        image_tags = "、".join(f"@Image{i}（[图{i}]）" for i in range(1, kinds.count("image") + 1))
+        reference_instruction = (
+            f"{reference_instruction}；混合参考要求：{image_tags} 与参考视频是同一批附件，必须同时纳入本次生成，"
+            "不得忽略、丢弃或只把参考图当作文本描述。参考视频按上面的方式处理；参考图中的主体、人物、服装、商品、场景或风格特征"
+            "须按用户要求实际出现在结果中（参考图是附加参考，不得让它顶替参考视频作为底片或成片，也不得把参考图原样当视频返回）"
+        )
     has_ref_token = bool(has_ref and _REFERENCE_TOKEN.search(user_prompt))
     gen_word = "视频" if (has_ref_token or not all(k == "image" for k in kinds)) else "图生视频"
     is_vertical = ratio == "9:16"
@@ -2756,8 +2780,7 @@ async def create_video(req: VideoRequest, _=Depends(auth)):
     ref_images = await asyncio.to_thread(
         _prepare_reference_images, _video_references(req))
     kinds = _reference_kinds(ref_images)
-    if (req.video_mode or "").strip().lower() in ("edit", "restyle", "编辑"):
-        ref_images, kinds = videos_first(ref_images, kinds)
+    ref_images, kinds = video_reference_order(req.video_mode, ref_images, kinds)
 
     prompt = build_video_prompt(req, kinds)
     req_dur = req.duration if req.duration is not None else req.seconds

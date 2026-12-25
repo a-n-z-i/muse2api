@@ -77,7 +77,26 @@ def main():
         assert "do not continue it" not in no_video
         refs, kinds = app.videos_first(["img", "vid", "aud"], ["image", "video", "audio"])
         assert refs == ["vid", "img", "aud"] and kinds == ["video", "image", "audio"]
-        print("PASS: video_mode edit / extend instructions and video-first ordering")
+        for mode in ("edit", "extend", "编辑", "续拍"):
+            ordered, ordered_kinds = app.video_reference_order(mode, ["img", "vid"], ["image", "video"])
+            assert ordered == ["vid", "img"] and ordered_kinds == ["video", "image"], (mode, ordered, ordered_kinds)
+        assert app.video_reference_order(None, ["img", "vid"], ["image", "video"]) == (["img", "vid"], ["image", "video"])
+        # Mixed video+image: both modes keep the video as the first/base attachment and explicitly require the image to be used.
+        mixed_extend = app.build_video_prompt(
+            V(prompt="continue from the ending, the person in @Image1 walks in", videos=["v"], images=["i"], video_mode="extend"),
+            ["video", "image"])
+        assert "Continue seamlessly from the end of @Video1" in mixed_extend
+        assert "@Video1 是第 1 个附件（视频）" in mixed_extend and "@Image1 是第 2 个附件（图片）" in mixed_extend
+        assert "混合参考要求" in mixed_extend and "@Image1（[图1]）" in mixed_extend and "必须同时纳入本次生成" in mixed_extend
+        mixed_edit = app.build_video_prompt(
+            V(prompt="put the tuxedo from @Image1 on the presenter", videos=["v"], images=["i"], video_mode="edit"),
+            ["video", "image"])
+        assert "Edit @Video1, do not continue it" in mixed_edit and "混合参考要求" in mixed_edit
+        image_only = app.build_video_prompt(V(prompt="x", images=["i"], video_mode="extend"), ["image"])
+        assert "混合参考要求" not in image_only and "Continue seamlessly" not in image_only
+        video_only = app.build_video_prompt(V(prompt="x", videos=["v"], video_mode="extend"), ["video"])
+        assert "混合参考要求" not in video_only
+        print("PASS: video_mode edit / extend instructions, video-first ordering and mixed image+video reference requirements")
 
         # 6. duration-aware tiered default video timeout
         assert app.default_video_timeout(None, 420) == 420
