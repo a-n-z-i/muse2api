@@ -1,11 +1,13 @@
 # Muse2API Studio · Flow Canvas v2（创作画布）设计规范
 
-> 版本：**v2.5.0** · 2026-12-25（v2 从 0 重写于 2026-12-24；v2.1 修复输出预览缺失与图生图参数不生效；v2.2 图片输出分辨率改为可按像素设置；v2.3 画布缩放发虚修复 + 文生图/图生图批量生成；v2.4 批量参考图保真修复 + 画布视频生视频；v2.4.1 新增「视频素材」输入节点；v2.4.2 曾误移除画布「结尾续拍」；v2.4.3 已恢复并保留编辑原片/结尾续拍双模式；v2.4.4 修复视频生视频漏发参考图，支持参考图+参考视频混合送入；v2.5.0 视频生成新增「全能参考」：可一次上传多张参考图+多段参考视频，按 @ImageN/@VideoN 自由引用创作新视频）
+> 版本：**v2.6.0** · 2026-12-25（v2 从 0 重写于 2026-12-24；v2.1 修复输出预览缺失与图生图参数不生效；v2.2 图片输出分辨率改为可按像素设置；v2.3 画布缩放发虚修复 + 文生图/图生图批量生成；v2.4 批量参考图保真修复 + 画布视频生视频；v2.4.1 新增「视频素材」输入节点；v2.4.2 曾误移除画布「结尾续拍」；v2.4.3 已恢复并保留编辑原片/结尾续拍双模式；v2.4.4 修复视频生视频漏发参考图，支持参考图+参考视频混合送入；v2.5.0 视频生成新增「全能参考」：可一次上传多张参考图+多段参考视频，按 @ImageN/@VideoN 自由引用创作新视频；v2.6.0 图片素材补齐可见的替换/移除，提示词输入 @ 自动列出已上传图片/视频，选中显示可读名称、提交时才转换为 @ImageN/@VideoN）
 > 状态：**PASS**（实现已落盘，类型检查 / 构建 / 后端真实 ffmpeg 后处理测试 / 真实 Electron 端到端 / 重新打包 / 打包版实测全部通过）
+>
+> **v2.6.0 当前版本新增（2026-12-25）· 图片素材替换/移除可见 + 提示词 @ 引用上传素材、提交时转规范 token**：① 根因：图片素材的 `.c-asset-actions` 放在固定高度且 `overflow:hidden` 的预览内，按钮在图片下方被裁剪；已移到预览外，与视频素材一致。② 文本提示直连视频（及视频节点本地提示词）输入 `@` 弹出 Portal 列表，显示已上传图片/视频缩略图、文件名、类型、大小；支持筛选、方向键/Enter/Tab/Esc/鼠标/IME。选中插入可读 `@文件名`（如 `@playground-ref.png`），节点保存 `mentions`/`draftMentions` 稳定资产 id；编辑与自动保存不做数字替换。③ 提交时 `runVideo` 按本次真实附件建立 id→序号映射，才把活动标签换成 `@Image1`、`@Video1`…（数字字面，无花括号，按类型独立编号）；全能参考会自动把被 @ 但未接线的上传素材追加到 `images[]/videos[]`。缺失/未参与引用本地报错零请求。后端无改动。E2E v14 **31 PASS/23 截图**，打包完整性 PASS、真实 exe 冒烟 exit 0，详见 §5.9、§9.0-v2.6.0 与 [`PROMPT_MENTIONS.md`](PROMPT_MENTIONS.md)。
 >
 > **v2.4.4 历史修复（2026-12-25，仍保留）**：用户截图显示视频生视频已把「图片素材」接到橙色参考图端口、把「视频素材」接到紫色参考视频端口，也选了结尾续拍，但生成时图片没有生效。根因是 `runVideo` 在 video 模式只收 `videos[]`，从未解析已接线的 `inputs.image` 或本地上传 `draftImage`，请求体没有 `images`；节点模板也只在图生视频模式渲染参考图，视频生视频下隐藏了它，所以是“线接通了但图被静默丢掉”。v2.4.4 在编辑原片/结尾续拍两种方式都把可选参考图随 `videos[]` 一起送入 `images[]`，节点内新增紧凑「参考图（可选）」区域显示绑定来源/本地预览；后端 `video_reference_order` 在 edit 与 extend 都把参考视频排第 1 个附件，混合 image+video 的提示词追加【混合参考要求】让模型实际使用参考图。详见 §5.7-E；E2E v12：26 PASS、renderer errors none、20 张截图；重新打包 exe 冒烟通过，见 §9.0-v2.4.4。
 >
-> **v2.5.0 当前版本新增（2026-12-25）· 视频生成「全能参考」**：协议上原生 `/v1/videos` 已支持一次上传多份图片/视频/音频/文档并用 @ 指代，但旧画布每种素材只能接/传 1 个，且只有编辑或续拍视频的语义。v2.5.0 后端新增 `video_mode:"reference"`（别名 `omni`/`universal`/`全能参考`/`参考生成`），零素材 400、保持附件顺序、系统提示明确“全新创作、素材非底片、全部按 @ 实际使用”；画布视频节点新增第四标签「全能参考」，端口图/视频自动成 `@Image1/@Video1` 并排在本地素材之前，节点内可一次多选多张图/多段视频，缩略卡片带可点击的 `@ImageN/@VideoN` 标签插入提示词，可移除重排、计数上限 10；请求 `images[] + videos[] + video_mode:"reference" + duration + size`。真实 E2E v13 **28 PASS/21 截图**，打包完整性/真实 exe 冒烟通过；真实付费一次 **2 图+1 视频→全新 8.00 秒 1280×720 成片**，@Image1 商品与 @Image2/@Video1 暖橙双杯场景均实际入镜，详见 §5.8、§9.0-v2.5.0 与 [`OMNI_REFERENCE_PROTOCOL.md`](OMNI_REFERENCE_PROTOCOL.md)。
+> **v2.5.0 历史增补（2026-12-25，功能仍保留）· 视频生成「全能参考」**：协议上原生 `/v1/videos` 已支持一次上传多份图片/视频/音频/文档并用 @ 指代，但旧画布每种素材只能接/传 1 个，且只有编辑或续拍视频的语义。v2.5.0 后端新增 `video_mode:"reference"`（别名 `omni`/`universal`/`全能参考`/`参考生成`），零素材 400、保持附件顺序、系统提示明确“全新创作、素材非底片、全部按 @ 实际使用”；画布视频节点新增第四标签「全能参考」，端口图/视频自动成 `@Image1/@Video1` 并排在本地素材之前，节点内可一次多选多张图/多段视频，缩略卡片带可点击的 `@ImageN/@VideoN` 标签插入提示词，可移除重排、计数上限 10；请求 `images[] + videos[] + video_mode:"reference" + duration + size`。真实 E2E v13 **28 PASS/21 截图**，打包完整性/真实 exe 冒烟通过；真实付费一次 **2 图+1 视频→全新 8.00 秒 1280×720 成片**，@Image1 商品与 @Image2/@Video1 暖橙双杯场景均实际入镜，详见 §5.8、§9.0-v2.5.0 与 [`OMNI_REFERENCE_PROTOCOL.md`](OMNI_REFERENCE_PROTOCOL.md)。
 >
 > **v2.4.3 历史增补（2026-12-25，双模式仍保留）**：撤销 v2.4.2 的误移除，**完整恢复「结尾续拍」**，视频生视频保留编辑/续拍双模式，详见 §5.7-D。节点重新有 `videoAction:"edit"|"extend"`（默认 edit），画布恢复 `video-action-edit`「编辑原片 · 不续拍」/ `video-action-extend`「结尾续拍 · 往下接」切换，`runVideo` 按选择发送 `video_mode:'edit'` 或 `'extend'`。为不再混淆两种时长，界面说明明确写出：编辑原片时**时长=最终成片时长**；结尾续拍时**所选时长是新增续拍时长，最终成片=原片+续拍**（参考 5 秒 + 续拍 5 秒 → 实测 10 秒；参考 15 秒 + 续拍 15 秒预计约 30 秒，以实际上游结果为准）。原后端 edit/extend 协议一直未改。E2E v11：26 PASS、renderer errors none、20 张截图；重新打包的 v2.4.3 exe 冒烟通过，见 §9.0-v2.4.3。
 >
@@ -125,10 +127,10 @@
 | 类型 id | 中文 / 英文标签 | 输入端口 | 输出端口 | 节点内配置 | 可运行 |
 |---|---|---|---|---|---|
 | `prompt` | 文本提示 `TEXT` | 无 | `text` 文本输出 | 自由文本灵感/提示词 | 否（即写即输出） |
-| `asset` | 图片素材 `IMAGE IN` | 无 | `image` 图像输出 | 点击/拖入本地图片，转 data URL 存内存 | 否（有图即输出） |
+| `asset` | 图片素材 `IMAGE IN` | 无 | `image` 图像输出 | 点击/拖入本地图片，转 data URL 存内存；已载入后预览下方有可见「替换」「移除」按钮（v2.6.0） | 否（有图即输出） |
 | `chat` | 对话模型 `CHAT` | `text` 文本输入（可选，绑定上游） | `text` 文本输出 | 模型 `muse-spark`、SSE 流式开关、折叠的角色提示词、多轮输入草稿、气泡历史、发送/停止 | 是 |
 | `image` | 图像生成 `IMAGE` | `text` 提示词输入（可选）、`image` 参考图输入（可选） | `image` 图像输出 | 模式「文生图 / 图像编辑」、模型 `muse-image-2.0 · 网页自动路由`（后端 `muse-image` 与 `muse-image-2.0` 是同一网页通道的别名，界面只展示一个真实有效的选项，旧存档自动归一）、画幅比例（编辑为保持参考图尺寸 + 五固定比例）、提示词草稿、本地上传参考图、**纯净输出开关**（编辑模式）、生成按钮 | 是 |
-| `video` | 视频生成 `VIDEO` | `text` 提示词输入（可选）、`image` 参考图/首帧输入（可选）、`video` 参考视频输入（可选）；各输入仍最多一条边（v2.4.1 加入紫色视频端口） | `video` 视频输出（v2.1 新增，紫色） | 四种方式：文生视频 / 图生视频（首帧）/ 视频生视频（`edit` 编辑原片、`extend` 结尾续拍）/ **全能参考（v2.5.0，`omni`）**；模型 `muse-video-2.0` 默认或 `muse-video`；时长 4/6/8/10/15/20/30 秒；文生/图生/全能参考可选六档画幅，视频生视频跟随原片。全能参考：端口接入的图/视频自动编号 `@Image1`/`@Video1`，节点内可多选上传多张图、多段视频，卡片显示缩略图/名称/大小/可点击 @ 标签，移除自动重排，合计最多 10 个；本地字节进 IndexedDB，自动保存只留 `omniRefIds`；结果卡显示模式/耗时/大小；生成按钮 | 是 |
+| `video` | 视频生成 `VIDEO` | `text` 提示词输入（可选）、`image` 参考图/首帧输入（可选）、`video` 参考视频输入（可选）；各输入仍最多一条边（v2.4.1 加入紫色视频端口） | `video` 视频输出（v2.1 新增，紫色） | 四种方式：文生视频 / 图生视频（首帧）/ 视频生视频（`edit` 编辑原片、`extend` 结尾续拍）/ **全能参考（v2.5.0，`omni`）**；模型 `muse-video-2.0` 默认或 `muse-video`；时长 4/6/8/10/15/20/30 秒；文生/图生/全能参考可选六档画幅，视频生视频跟随原片。全能参考：端口接入的图/视频自动编号 `@Image1`/`@Video1`，节点内可多选上传多张图、多段视频，卡片显示缩略图/名称/大小/可点击 @ 标签，移除自动重排，合计最多 10 个；本地字节进 IndexedDB，自动保存只留 `omniRefIds`；本地提示词（无上游文本时）输入 @ 列出已上传图片/视频并插入可读 `@文件名`，提交时转 `@ImageN/@VideoN`（v2.6.0）；结果卡显示模式/耗时/大小；生成按钮 | 是 |
 | `preview` | 输出预览 `PREVIEW`（v2.1 新增） | `text` 文本输入、`image` 图像输入、`video` 视频输入（均可选、可同时接） | 无（终端节点） | 无需配置、没有运行按钮：纯文本即时镜像（预填文本/提示词或对话成功回复），图像显示上游素材或生成图，视频显示上游成片播放器；上游运行中/失败/未产出分别显示等待/错误/空态说明 | 否 |
 
 **端口位置不是硬编码像素表**：`CanvasNodeView` 按 `PORTS[type].inputs/outputs` 顺序渲染端口按钮，`top` 由序号计算；位置登记采用带方向的全局键。每个端口还显示语义标签（如「提示词输入 ← 文本提示」「起始首帧输入 ← 图像生成」「未连接」），并带 `data-port-key`，既是可访问名称也是 E2E 几何断言依据。
@@ -366,6 +368,17 @@
 - `OmniReferenceTray`（`omni-reference-tray`）：头部计数 `已选 总数/10 · 图片 N · 视频 M`；绑定端口用紧凑行 `omni-bound-image` / `omni-bound-video` 显示 `@Image1`/`@Video1`、来源节点、已接入或等待上游；本地素材用三列网格 `.c-omni-grid` 缩略卡，橙色图 `@ImageN`、紫色视频 `@VideoN`，各带 × 移除 `omni-remove-image-N`/`omni-remove-video-N`、文件名、大小。空态 `omni-empty` 说明可一次多选或从端口接入；缺缓存 `omni-missing-warning`（或运行前红框）；两个添加按钮 `omni-add-images`/`omni-add-videos` 带加载旋转态，数量满 10 或另一类读取中禁用。
 - 缩略图上的 `@ImageN`/`@VideoN` 是按钮：点击把对应 token 追加到本地 `draftPrompt`（必要时补空格）；绑定上游文本时只读，标签禁用并提示在上游写。编号在 `OmniReferenceTray` 与 `runVideo` 使用同一规则：端口素材先占位，本地同类型顺延，删除后自动重排。说明 `video-omni-note` 明确「多张参考图 + 多段参考视频」、合计上限、标签可点、全新创作、时长画幅自选及实际时长以上游为准。截图 [`canvas-23-omni-reference-1440.png`](screenshots/canvas-23-omni-reference-1440.png)、[`packaged-04-canvas-omni-1440.png`](screenshots/packaged-04-canvas-omni-1440.png)。
 
+### 5.9 图片素材操作 + 提示词 @ 引用与提交转换（v2.6.0，2026-12-25）
+
+完整契约、边界和实测见 [`PROMPT_MENTIONS.md`](PROMPT_MENTIONS.md)。摘要：
+
+- **图片素材按钮**：`AssetBody` 已载入分支改为 `<><div class="c-asset-preview">图片/角标/文件名条</div><div class="c-asset-actions c-image-asset-actions" data-testid="asset-actions"><button data-testid="asset-replace">替换</button><button data-testid="asset-remove">移除</button></div></>`。按钮不再位于 `overflow:hidden` 的 132px 预览内；`onPickFile` 读新图覆盖 `asset`，移除写 `asset:undefined`，仍走同一撤销/自动保存/导出路径。
+- **`mentions.ts` 纯函数**：`findMentionTrigger(value,caret)` 找最近未闭合的 `@query`（query 不含空白/换行/第二个@，≤60）；`filterMentionAssets` 图片在前视频在后，按名称/图片视频关键词/id 不区分大小写筛选；`collectMentionAssets(nodes)` 汇总本画布仍上传的 RefAsset（asset / videoAsset.draftVideo / image.draftImage / video.draftImage,draftVideo,omniRefs[]），按 id 去重；`makeMentionLabel` 生成 `@文件名`，同 id 复用，同名不同 id 加 `#2`…；`activePromptMentions` 只取 label 仍在文本中的元数据（长标签优先）；`resolvePromptMentions` 返回替换文本、实际使用项、缺失项，不猜号。
+- **`MentionTextarea`**：受控 `<textarea>` 保留原 `data-testid`、`.c-textarea` 样式与表单行为；`onChange` 更新上层文本并刷新 trigger，`onCompositionStart/End` 兼容中文输入法，`onKeyDown` 处理 ↑↓/Enter/Tab/Esc，`onBlur` 关闭。浮层 `createPortal(..., document.body)`，`position:fixed` 按 textarea 视口矩形定位、空间不足向上（`.is-above translateY(-100%)`），宽 300–372px，最大高 280px。行 `mention-option-{kind}-{n}` 带 `data-asset-id/kind/name`、真实 `<img>` 或静音 `<video preload=metadata>` 缩略、大小、橙/紫类型徽标；底部 `.c-mention-foot` 固定说明「提交时自动转为 @ImageN / @VideoN」。无素材/无匹配有单独空态。选中替换触发词为 `label + ' '`，光标定位其后；`requestAnimationFrame` 恢复焦点/位置。
+- **启用条件与元数据**：`CanvasPage` 渲染节点时 `mentionsEnabled = node.type==='video' || (node.type==='prompt' && 存在 prompt.text→video.text 的直连边)`；其它文本节点保留原普通 textarea。`PromptBody` 存 `PromptNode.text + mentions`，`VideoBody` 本地 `BoundPrompt` 存 `draftPrompt + draftMentions`；`PromptMention{label,assetId,kind,name}`。视频节点的 `BoundPrompt` 在上游已连接时仍只读显示上游文本（含可读标签），需在上游编辑 @。
+- **提交映射**：`promptMentionsFor(node)` 取上游文本节点 `mentions` 或本地 `draftMentions`；`runVideo` 生成 `refs[]/videos[]` 时同步维护 `imageIds[]/videoIds[]`（上游素材节点用 asset.id/draftVideo.id，生成型上游无上传 id 只占位，本地 omni/draft 用 RefAsset.id）。全能参考在现有端口/托盘附件后，对活动引用中未附着的 id 从 `collectMentionAssets` 找到原 data URL 按文本首次出现顺序追加到对应类型并计字节/数量。随后 `imageIds[i]→'@Image'+(i+1)`、`videoIds[j]→'@Video'+(j+1)`，`resolvePromptMentions` 替换写入请求 `prompt`。若 `missing` 非空，在 try 内抛出含文件名的中文错误，`markInvalid` 红框，不发请求。规范 token（含托盘点击直接写入的）没有元数据则原样保留。聊天/图像节点的提交不做转换。
+- **自动保存/重载/导入**：`normalizeGraphData` 的 `sanitizeMentions` 逐项校验（label 以@、长度2–110；assetId 字符集/长度；kind；name长度；label/assetId去重；≤40），合法保留，非法删字段。自动保存直接带可读 text/draftPrompt 与 mentions；重载恢复可编辑文本和映射。导出仍带可读文本和元数据（图片素材资产本身也导出），本地视频/托盘素材字节本就剥离，导入缺素材时按缺失报错。
+
 ## 6. 交互规范（可当用户手册）
 
 ### 6.1 鼠标 / 触控板
@@ -434,6 +447,7 @@
 - 存储键沿用 `muse2api_canvas_v1`，现在写入 `version: 2` 结构（`name / nodes / edges / groups`）；读取兼容 `version: 1`（无 groups/label/color）自动升级。
 - 450ms 防抖；保存中显示「保存中…」，成功「已自动保存」；配额不足等写入失败显示黄色「仅本次会话保存」并保留内存工作，不丢当前操作。
 - **全能参考多素材（v2.5.0）**：节点本地参考图/视频可能一次十份，自动保存不写 data URL，只把 `omniRefs` 映射为 `omniRefIds`；重载由 IndexedDB 回填并重建编号、缩略图、模式与成片。导出工作流剥离 `omniRefs/omniRefIds`；本地素材是草稿缓存，不等同媒体库永久资产。
+- **可读 @ 引用元数据（v2.6.0）**：`PromptNode.mentions` / `VideoNode.draftMentions` 只含标签、assetId、kind、显示名，不含大字节；与文本一起进撤销快照、自动保存、重载和导出，经白名单清洗。它们不改变节点输出端口类型（文本仍是文本），只在 `runVideo` 提交边界转成附件编号。
 - 运行中的节点写档前归一为 `idle`，流式中的聊天消息标「上次运行未完成」，重载后不会卡在转圈。
 - 生成结果、聊天记录、上传资产 data URL 都在允许容量内随草稿恢复；E2E 实测重载后 4 节点 3 连线、自定义标题/颜色、分组、对话历史、生成图状态全部恢复。
 - 模板切换 / 导入会替换当前整图，先弹确认对话框说明影响；替换本身可撤销；已生成媒体仍在媒体库。
@@ -484,7 +498,19 @@
 
 ## 9. 验证与交付证据（均为本轮真实执行）
 
-### 9.0-v2.5.0 当前最终轮交付证据（2026-12-25，v2.5.0 全能参考）
+### 9.0-v2.6.0 当前最终轮交付证据（2026-12-25，v2.6.0 图片按钮可见 + 提示词 @ 引用）
+
+| 检查 | 执行 | 结果 |
+|---|---|---|
+| 类型检查 / 构建 | `npm run typecheck`、`npm run build` | exit 0；dist `index-BPa8XF2y.js` 992,708 B、`index-DzTFEpnq.css` 109,088 B、index.html 766 B。后端自 v2.5.0 未改，原 omni/模型/媒体/限额/安全/持久化回归继续通过（不重复消耗真实额度） |
+| 画布 E2E v14 | `node scripts/smoke-canvas.mjs` → [`evidence/canvas-e2e-v14.txt`](evidence/canvas-e2e-v14.txt) | **exit 0、31 PASS、23 张画布截图、renderer errors none、CANVAS E2E PASS**。新增：图片素材替换/移除真实可命中，真实文件选择器替换→移除→重传；@ 菜单列 uploaded PNG+MP4缩略图，筛选/Enter 插入可读标签；自动保存可读 text + 两项 id；请求精确 `让 @Image1 走进 @Video1 的镜头里，生成一支全新的商品短片`、images[0]/videos[0] 字节一致且未手工接线、video_mode reference/duration8/size16:9/成片渲染；重载标签与元数据保留；本地提示词 @reel-1.mp4→@Video1 且仅传视频。旧 28 条全部续过另见 3 条新 PASS |
+| 重新打包 / 完整性 | `npm run dist:dir` → [`evidence/package-v2.6.0-integrity.txt`](evidence/package-v2.6.0-integrity.txt) | **INTEGRITY PASS**；exe 251,267,072 B mtime 18:14:54；asar JS `index-BPa8XF2y.js` 992,708 B `8c80a63fd42e4663`、CSS `index-DzTFEpnq.css` 109,088 B `3f7720a0f2260555`、index.html 766 B `7b95a77046c8ce13` 与 dist 一致；main/preload/后端与源码一致；bundle 含 asset-actions、c-mention-menu/option/wrap、aria-autocomplete、mention-option-、提交时自动转为、draftMentions、c-image-asset-actions；CSS 含 `.c-mention-*`、`.c-image-asset-actions` |
+| 真实 exe 冒烟 v14 | `node scripts/smoke-packaged.mjs` → [`evidence/packaged-smoke-v14.txt`](evidence/packaged-smoke-v14.txt) | **exit 0、renderer errors none、5 张打包截图**。真实打包应用默认工作流 `promptMentionReady:"list"`；临时上传 playground-ref.png 后替换/移除按钮非零宽高且 elementFromPoint 命中；在文本提示输入 ` @` Portal 真弹出，唯一上传行 `image/playground-ref.png`，带图片徽标与转换提示；截图 `packaged-05-mention-picker-1440.png`；Esc、恢复原提示词、删除临时节点后 packaged-02 旧四节点截图回归；此前全能参考/视频生视频/批量/IPC 等继续 PASS |
+| 新实例运行 | 启动新打包 exe | 根 `Muse2API Studio.exe` PID 24836、后端 `pythonw.exe` PID 13328；`/healthz ok`、`/readyz ready accounts2 browser_running:false`。本版无真实视频调用消耗 |
+
+> v2.6.0 边界：可读标签是前端编辑期表示，转换仅发生在视频生成提交（其他用途不转换）；只列仍上传在本画布上的素材，不列生成结果；菜单固定定位不实时跟随画布移动/缩放，关闭后重开按新位置计算；缺失/被移除引用阻止提交，不自动改号。后端未变，v2.5.0 一次真实两图+参考视频的新成片及模型服从度边界仍适用；本版 @ 转换与请求字节用真实 Electron + 打包 exe 验证，未再花真实额度。
+
+### 9.0-v2.5.0 历史轮次交付证据（2026-12-25，v2.5.0 全能参考；后续由 v2.6.0 增加 @ 输入体验）
 
 | 检查 | 执行 | 结果 |
 |---|---|---|

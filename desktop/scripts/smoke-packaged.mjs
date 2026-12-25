@@ -8,6 +8,7 @@ import { _electron as electron } from 'playwright-core';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const desktopDir = path.resolve(__dirname, '..');
 const exe = path.join(desktopDir, 'release', 'win-unpacked', 'Muse2API Studio.exe');
+const packagedFixtureImage = path.join(desktopDir, 'scripts', 'fixtures', 'playground-ref.png');
 if (!fs.existsSync(exe)) { console.error('packaged exe not found:', exe); process.exit(1); }
 // Throw-away Electron profile: never touches the user's saved theme/page, canvas autosave or window state.
 const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'muse-packaged-smoke-'));
@@ -116,6 +117,7 @@ try {
       labels: ['创作画布', '节点库', '文本提示', '对话模型', '图像生成', '视频生成', '运行工作流'].filter((s) => !text.includes(s)),
       bridge: typeof window.museDesktop.readMediaDataUrl,
       videoBridge: typeof window.museDesktop.readMediaVideoDataUrl,
+      promptMentionReady: document.querySelector('[data-testid="prompt-textarea"]')?.getAttribute('aria-autocomplete') || '',
       videoModes: [...document.querySelectorAll('[data-testid^="video-mode-"]')].map((el) => el.dataset.testid),
       videoInPorts: [...document.querySelectorAll('.canvas-node[data-node-type="video"] .c-port[data-port-dir="in"]')].map((el) => el.dataset.portId),
       exportBridge: typeof window.museDesktop.exportWorkflowFile,
@@ -141,6 +143,7 @@ try {
   if (canvasInfo.edges !== 3 || canvasInfo.libraryItems.length !== 7 || !canvasInfo.libraryItems.includes('视频素材') || !canvasInfo.libraryItems.includes('输出预览') || canvasInfo.labels.length) throw new Error('packaged canvas controls incomplete (seven node types incl. 视频素材): ' + JSON.stringify(canvasInfo));
   if (canvasInfo.bridge !== 'function' || canvasInfo.exportBridge !== 'function' || canvasInfo.runDisabled) throw new Error('packaged canvas bridge/run button not ready');
   if (canvasInfo.videoBridge !== 'function' || canvasInfo.videoModes.join(',') !== 'video-mode-text,video-mode-image,video-mode-video,video-mode-reference' || canvasInfo.videoInPorts.join(',') !== 'text,image,video') throw new Error('packaged video controls/bridge missing (four tabs incl. 全能参考): ' + JSON.stringify({ bridge: canvasInfo.videoBridge, modes: canvasInfo.videoModes, ports: canvasInfo.videoInPorts }));
+  if (canvasInfo.promptMentionReady !== 'list') throw new Error('packaged text prompt feeding video should enable the @ mention picker: ' + canvasInfo.promptMentionReady);
   if (!canvasInfo.hasExport || !canvasInfo.hasUndo || !canvasInfo.hasRedo || !canvasInfo.undoDisabled) throw new Error('packaged canvas is missing the new undo/redo/export toolbar: ' + JSON.stringify(canvasInfo));
   if (!canvasInfo.library || !canvasInfo.stage || !(canvasInfo.library.right <= canvasInfo.stage.x + 1) || Math.abs(canvasInfo.library.y - canvasInfo.stage.y) > 1) throw new Error('packaged library is not docked beside the stage: ' + JSON.stringify({ lib: canvasInfo.library, stage: canvasInfo.stage }));
   if (canvasInfo.imageResolution !== '3k' || canvasInfo.imageTarget !== '3072×1728 px' || canvasInfo.imageResolutionOptions.join('|') !== '2K · 高清|3K · 超清（推荐）|4K · 超高清|自定义像素…') throw new Error('packaged image resolution selector/default target wrong: ' + JSON.stringify({ res: canvasInfo.imageResolution, target: canvasInfo.imageTarget, options: canvasInfo.imageResolutionOptions }));
@@ -204,6 +207,34 @@ try {
   await page.screenshot({ path: shotOmni });
   console.log('captured', shotOmni);
   console.log('packaged canvas: 全能参考 PASS — fourth tab selected, multi-reference tray visible, bound upstream image shown as @Image1 waiting, multi-select add buttons for images/videos present, run=全能参考生成');
+  // v2.6.0 in the real packaged exe: uploaded image card has visible 替换/移除 and typing @ in the upstream text prompt lists it.
+  const packagedPrompt = page.locator('[data-testid="prompt-textarea"]');
+  const originalPackagedPrompt = await packagedPrompt.inputValue();
+  await page.locator('[data-testid="canvas-add-asset"]').click();
+  await page.waitForSelector('.canvas-node[data-node-type="asset"]', { timeout: 8000 });
+  await page.setInputFiles('[data-testid="asset-file-input"]', packagedFixtureImage);
+  await page.waitForFunction(() => { const img = document.querySelector('[data-testid="asset-preview"] img'); return Boolean(img && img.complete && img.naturalWidth > 0); }, { timeout: 12000 });
+  const packagedAssetProbe = await page.evaluate(() => {
+    const node = document.querySelector('.canvas-node[data-node-type="asset"]');
+    const probe = (sel) => { const el = node?.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { text: el.textContent?.trim(), w: Math.round(r.width), h: Math.round(r.height), hit: Boolean(hit && (hit === el || el.contains(hit))) }; };
+    return { replace: probe('[data-testid="asset-replace"]'), remove: probe('[data-testid="asset-remove"]') };
+  });
+  if (!packagedAssetProbe.replace || !packagedAssetProbe.replace.hit || packagedAssetProbe.replace.w < 30 || packagedAssetProbe.replace.h < 15 || !packagedAssetProbe.replace.text.includes('替换') || !packagedAssetProbe.remove || !packagedAssetProbe.remove.hit || packagedAssetProbe.remove.w < 30 || packagedAssetProbe.remove.h < 15 || !packagedAssetProbe.remove.text.includes('移除')) throw new Error('packaged 图片素材 replace/remove not visible/clickable: ' + JSON.stringify(packagedAssetProbe));
+  await page.locator('[data-testid="canvas-fit"]').click(); await page.waitForTimeout(650);
+  await packagedPrompt.click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type(' @');
+  await page.waitForSelector('[data-testid="mention-menu"]', { timeout: 6000 });
+  const packagedMentions = await page.evaluate(() => ({ rows: [...document.querySelectorAll('[data-testid^="mention-option-"]')].map((el) => ({ kind: el.dataset.assetKind, name: el.dataset.assetName })), footer: document.querySelector('[data-testid="mention-menu"] .c-mention-foot')?.textContent?.trim() || '', picker: document.querySelector('[data-testid="mention-menu"]')?.textContent || '' }));
+  if (packagedMentions.rows.length !== 1 || packagedMentions.rows[0].kind !== 'image' || packagedMentions.rows[0].name !== 'playground-ref.png' || !packagedMentions.footer.includes('@ImageN / @VideoN') || !packagedMentions.picker.includes('图片')) throw new Error('packaged @ mention picker did not list uploaded image: ' + JSON.stringify(packagedMentions));
+  const shotMention = path.join(outDir, 'packaged-05-mention-picker-1440.png');
+  await page.screenshot({ path: shotMention });
+  console.log('captured', shotMention);
+  console.log('packaged canvas: 图片素材 + @ mention picker PASS — visible/hit-testable 替换/移除 below uploaded preview; typing @ lists playground-ref.png as 图片 with conversion hint');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(200);
+  await packagedPrompt.fill(originalPackagedPrompt); await page.waitForTimeout(350);
+  await page.locator('.canvas-node[data-node-type="asset"] [data-testid="node-delete-asset"]').click(); await page.waitForTimeout(600);
+  if (await page.locator('.canvas-node[data-node-type="asset"]').count() !== 0 || await packagedPrompt.inputValue() !== originalPackagedPrompt) throw new Error('packaged temporary mention probe was not cleaned up');
   // Restore the video-to-video extend state used by the existing packaged-02 screenshot below.
   await page.locator('.canvas-node[data-node-type="video"] [data-testid="video-mode-video"]').click();
   await page.waitForTimeout(450);

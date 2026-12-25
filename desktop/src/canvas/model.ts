@@ -19,6 +19,14 @@ export interface RefAsset {
   dataUrl: string;
 }
 
+/** A readable @ mention bound to one uploaded asset's stable id. Converted to @ImageN/@VideoN only at submission. */
+export interface PromptMention {
+  label: string;
+  assetId: string;
+  kind: 'image' | 'video';
+  name: string;
+}
+
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
@@ -77,7 +85,7 @@ interface NodeBase {
   color?: string;
 }
 
-export interface PromptNode extends NodeBase { type: 'prompt'; text: string; }
+export interface PromptNode extends NodeBase { type: 'prompt'; text: string; mentions?: PromptMention[]; }
 export interface AssetNode extends NodeBase { type: 'asset'; asset?: RefAsset; }
 /** Local reference-video source: the missing purple-output companion to 图片素材 for 视频生视频 / 输出预览. */
 export interface VideoAssetNode extends NodeBase {
@@ -136,6 +144,8 @@ export interface VideoNode extends NodeBase {
   omniRefs?: RefAsset[];
   /** Autosave-safe ids for omniRefs; bytes live in IndexedDB and are restored on load. */
   omniRefIds?: string[];
+  /** Readable @ mentions in the local draftPrompt; resolved against this request's attachments at run time. */
+  draftMentions?: PromptMention[];
   result?: VideoResult;
 }
 
@@ -603,6 +613,21 @@ function safeColor(value: any): string | undefined {
   return typeof value === 'string' && HEX_COLOR.test(value) ? value.toLowerCase() : undefined;
 }
 
+function sanitizeMentions(value: any): PromptMention[] {
+  if (!Array.isArray(value)) return [];
+  const out: PromptMention[] = [];
+  for (const raw of value.slice(0, 40)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const label = typeof raw.label === 'string' ? raw.label.replace(/[\r\n\t]+/g, ' ').trim() : '';
+    if (!label.startsWith('@') || label.length < 2 || label.length > 110) continue;
+    if (typeof raw.assetId !== 'string' || !/^[A-Za-z0-9_-]{3,80}$/.test(raw.assetId)) continue;
+    if (raw.kind !== 'image' && raw.kind !== 'video') continue;
+    if (out.some((m) => m.label === label || m.assetId === raw.assetId)) continue;
+    out.push({ label, assetId: raw.assetId, kind: raw.kind, name: typeof raw.name === 'string' ? raw.name.slice(0, 160) : '' });
+  }
+  return out;
+}
+
 /** Validate + migrate any v1/v2 graph document (localStorage autosave or imported workflow file). Never trusts external JSON. */
 export function normalizeGraphData(data: any): GraphDoc | null {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
@@ -620,6 +645,11 @@ export function normalizeGraphData(data: any): GraphDoc | null {
     const merged = { ...defaults, ...rawNode, id: rawNode.id, x, y, run: normalizeRun(rawNode.run) } as CanvasNode & { label?: any; color?: any };
     if (typeof merged.label === 'string' && merged.label.trim()) merged.label = merged.label.trim().slice(0, 40); else delete merged.label;
     const color = safeColor(merged.color); if (color) merged.color = color; else delete merged.color;
+    if (merged.type === 'prompt') {
+      if (typeof merged.text !== 'string') merged.text = '';
+      const mentions = sanitizeMentions(merged.mentions);
+      if (mentions.length) merged.mentions = mentions; else delete merged.mentions;
+    }
     if (merged.type === 'chat') {
       merged.messages = Array.isArray(merged.messages)
         ? merged.messages.filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string').map((m: any) => ({ role: m.role, content: m.content, meta: typeof m.meta === 'string' ? m.meta : undefined, error: m.error === true ? true : undefined, streaming: false }))
@@ -709,6 +739,8 @@ export function normalizeGraphData(data: any): GraphDoc | null {
       }
       if (omniRuntime.length) merged.omniRefs = omniRuntime; else delete merged.omniRefs;
       if (omniIds.length) merged.omniRefIds = omniIds; else delete merged.omniRefIds;
+      const draftMentions = sanitizeMentions(merged.draftMentions);
+      if (draftMentions.length) merged.draftMentions = draftMentions; else delete merged.draftMentions;
     }
     nodes.push(merged);
   }

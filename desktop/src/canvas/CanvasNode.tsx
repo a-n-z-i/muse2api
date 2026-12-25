@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle, CheckCircle2, Clapperboard, Copy, Eye, FileImage, Film, Image as ImageIcon, ImagePlus, LoaderCircle,
   Layers, MessageSquareText, Play, SendHorizontal, Settings2, Sparkles, Trash2, Type, Upload, X,
@@ -10,8 +11,9 @@ import {
   CHAT_MODELS, DEFAULT_IMAGE_RESOLUTION, IMAGE_BATCH_COUNTS, IMAGE_EDIT_SIZES, IMAGE_MODELS, IMAGE_RESOLUTIONS, IMAGE_SIZES, NODE_HEADER_H, NODE_META, NODE_WIDTH, PORTS, PORT_TYPE_LABEL, VIDEO_DURATIONS,
   fitImageResolution, imageCopyIntent, imageTargetSummary,
   OMNI_MAX_REFS, VIDEO_IMAGE_RATIOS, VIDEO_MODELS, VIDEO_RATIOS, VIDEO_V2V_RATIOS, durationLabel, ratioLabel, type CanvasNode, type CanvasNodeType, type ChatMessage,
-  type ImageNode, type PromptNode, type AssetNode, type VideoAssetNode, type ChatNode, type VideoNode, type RefAsset, type RunStatus,
+  type ImageNode, type PromptNode, type AssetNode, type VideoAssetNode, type ChatNode, type VideoNode, type RefAsset, type RunStatus, type PromptMention,
 } from './model';
+import { collectMentionAssets, filterMentionAssets, findMentionTrigger, makeMentionLabel, type MentionAsset } from './mentions';
 
 export interface BoundInput { connected: boolean; value: string; sourceLabel: string; sourceType?: CanvasNodeType; status?: RunStatus; }
 export interface NodeInputStates { text?: BoundInput; image?: BoundInput; video?: BoundInput; }
@@ -42,6 +44,8 @@ interface Props {
   onPickFile: (file: File) => Promise<RefAsset | null>;
   onPickVideo: (file: File) => Promise<RefAsset | null>;
   onAddOmniRefs: (nodeId: string, files: File[], kind: 'image' | 'video') => Promise<void>;
+  /** True for video nodes and text prompts that directly feed a video node: show the @ picker for uploaded assets. */
+  mentionsEnabled?: boolean;
 }
 
 export function CanvasNodeView(props: Props) {
@@ -148,7 +152,7 @@ export function CanvasNodeView(props: Props) {
       ))}
 
       <div className={`c-node-body inputs-${Math.min(ports.inputs.length, 3)}`}>
-        {node.type === 'prompt' ? <PromptBody node={node} onUpdate={onUpdate} /> : null}
+        {node.type === 'prompt' ? <PromptBody node={node} nodes={nodes} onUpdate={onUpdate} mentionEditing={props.mentionsEnabled === true} /> : null}
         {node.type === 'asset' ? <AssetBody node={node} onUpdate={onUpdate} onPickFile={props.onPickFile} /> : null}
         {node.type === 'videoAsset' ? <VideoAssetBody node={node} onUpdate={onUpdate} onPickVideo={props.onPickVideo} /> : null}
         {node.type === 'chat' ? <ChatBody node={node} nodes={nodes} inputs={inputs} now={now} onUpdate={onUpdate} onRun={onRun} /> : null}
@@ -214,18 +218,121 @@ async function takePickedFile(file: File, onPickFile: Props['onPickFile'], setRe
   try { return await onPickFile(file); } finally { setReading(false); }
 }
 
+/* ------------------------------ @ mention textarea ------------------------------ */
+
+interface MentionMenuState { start: number; query: string; left: number; top: number; width: number; above: boolean; }
+
+/** Textarea with an @ picker for uploaded images/videos. Editing shows readable @filename labels; ids live in mentions[]. */
+function MentionTextarea({ value, mentions, assets, onChange, placeholder, rows, className, testid, ariaLabel }: {
+  value: string; mentions: PromptMention[]; assets: MentionAsset[];
+  onChange: (text: string, mentions: PromptMention[]) => void;
+  placeholder: string; rows: number; className: string; testid: string; ariaLabel?: string;
+}) {
+  const ref = useRef<HTMLTextAreaElement | null>(null);
+  const composingRef = useRef(false);
+  const [menu, setMenu] = useState<MentionMenuState | null>(null);
+  const [active, setActive] = useState(0);
+  const filtered = menu ? filterMentionAssets(assets, menu.query) : [];
+  const filteredRef = useRef(filtered);
+  filteredRef.current = filtered;
+  useEffect(() => { if (active >= filtered.length) setActive(0); }, [active, filtered.length]);
+
+  function refreshMenu(text: string, caret: number) {
+    const trigger = findMentionTrigger(text, caret);
+    const el = ref.current;
+    if (!trigger || !el) { setMenu(null); return; }
+    const rect = el.getBoundingClientRect();
+    const width = Math.min(Math.max(rect.width, 300), 372);
+    const left = Math.max(10, Math.min(rect.left, window.innerWidth - width - 10));
+    const above = rect.bottom + 282 > window.innerHeight && rect.top > 286;
+    const top = above ? rect.top - 6 : rect.bottom + 6;
+    setMenu({ ...trigger, left, top, width, above });
+    setActive(0);
+  }
+
+  function choose(asset: MentionAsset) {
+    if (!menu) return;
+    const label = makeMentionLabel(asset, mentions);
+    const nextMentions = mentions.some((m) => m.assetId === asset.id) ? mentions : [...mentions, { label, assetId: asset.id, kind: asset.kind, name: asset.name.slice(0, 160) }];
+    const caret = ref.current?.selectionStart ?? menu.start + 1 + menu.query.length;
+    const end = Math.max(menu.start + 1, caret);
+    const before = value.slice(0, menu.start);
+    const after = value.slice(end);
+    const next = `${before}${label} ${after}`;
+    onChange(next, nextMentions);
+    setMenu(null);
+    const cursor = before.length + label.length + 1;
+    requestAnimationFrame(() => { const el = ref.current; if (!el) return; el.focus(); el.setSelectionRange(cursor, cursor); });
+  }
+
+  function onKeyDown(e: ReactKeyboardEvent<HTMLTextAreaElement>) {
+    if (e.nativeEvent.isComposing) return;
+    if (!menu) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setMenu(null); return; }
+    const rowsNow = filteredRef.current;
+    if (!rowsNow.length) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); setActive((i) => (i + 1) % rowsNow.length); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((i) => (i - 1 + rowsNow.length) % rowsNow.length); }
+    else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); choose(rowsNow[Math.min(active, rowsNow.length - 1)]); }
+  }
+
+  return (
+    <div className="c-mention-wrap">
+      <textarea
+        ref={ref} className={className} rows={rows} value={value} placeholder={placeholder} spellCheck={false}
+        data-testid={testid} aria-label={ariaLabel} aria-autocomplete="list" aria-expanded={Boolean(menu)}
+        onFocus={(e) => refreshMenu(value, e.currentTarget.selectionStart)}
+        onChange={(e) => {
+          const next = e.target.value; const caret = e.currentTarget.selectionStart ?? next.length;
+          onChange(next, mentions);
+          if (!composingRef.current) refreshMenu(next, caret);
+        }}
+        onCompositionStart={() => { composingRef.current = true; }}
+        onCompositionEnd={(e) => { composingRef.current = false; refreshMenu(e.currentTarget.value, e.currentTarget.selectionStart ?? value.length); }}
+        onKeyDown={onKeyDown}
+        onBlur={() => setMenu(null)}
+      />
+      {menu && typeof document !== 'undefined' ? createPortal(
+        <div className={`c-mention-menu${menu.above ? ' is-above' : ''}`} style={{ left: menu.left, top: menu.top, width: menu.width }} data-testid="mention-menu" onMouseDown={(e) => e.preventDefault()}>
+          <div className="c-mention-head"><span>@ 引用已上传素材</span><small>{menu.query ? `筛选「${menu.query}」` : '图片与视频'}</small></div>
+          {filtered.length ? (
+            <div className="c-mention-list" role="listbox" aria-label="上传的图片和视频">
+              {filtered.map((a, i) => (
+                <button type="button" key={a.id} role="option" aria-selected={i === active} className={`c-mention-option${i === active ? ' is-active' : ''}`}
+                  data-testid={`mention-option-${a.kind}-${i + 1}`} data-asset-id={a.id} data-asset-kind={a.kind} data-asset-name={a.name}
+                  onMouseEnter={() => setActive(i)} onClick={() => choose(a)}>
+                  <span className={`c-mention-thumb is-${a.kind}`}>{a.kind === 'image' ? <img src={a.dataUrl} alt="" /> : <video src={a.dataUrl} muted playsInline preload="metadata" />}</span>
+                  <span className="c-mention-copy"><b title={a.name}>{a.name}</b><small>{a.kind === 'image' ? '图片' : '视频'} · {formatBytes(a.size)}</small></span>
+                  <span className={`c-mention-kind is-${a.kind}`}>{a.kind === 'image' ? <ImageIcon size={11} /> : <Film size={11} />}{a.kind === 'image' ? '图片' : '视频'}</span>
+                </button>
+              ))}
+            </div>
+          ) : <div className="c-mention-none" data-testid="mention-empty">{assets.length ? '没有匹配的上传素材' : '还没有上传图片或视频'}</div>}
+          <div className="c-mention-foot">提交时自动转为 @ImageN / @VideoN</div>
+        </div>, document.body) : null}
+    </div>
+  );
+}
+
 /* ------------------------------ prompt node ------------------------------ */
 
-function PromptBody({ node, onUpdate }: { node: PromptNode; onUpdate: Props['onUpdate'] }) {
+function PromptBody({ node, nodes, onUpdate, mentionEditing }: { node: PromptNode; nodes: CanvasNode[]; onUpdate: Props['onUpdate']; mentionEditing: boolean }) {
   const len = node.text.length;
+  const mentionAssets = collectMentionAssets(nodes);
   return (
     <>
       <div className="c-label-row"><FieldLabel>灵感 / 提示词</FieldLabel><span className="c-count">{len} 字</span></div>
-      <textarea
-        className="c-textarea c-prompt-main" rows={4} value={node.text} placeholder="写下画面、镜头、风格或任何想法…&#10;这段文字会实时传给已连接的下游节点。"
-        onChange={(e) => onUpdate(node.id, { text: e.target.value })} spellCheck={false} data-testid="prompt-textarea"
-      />
-      <div className="c-prompt-foot"><span className="c-live-dot" /><span>实时输出到下游</span><span className="c-prompt-foot-hint">拖动右侧端口连线</span></div>
+      {mentionEditing ? (
+        <MentionTextarea
+          value={node.text} mentions={node.mentions || []} assets={mentionAssets} rows={4} className="c-textarea c-prompt-main" testid="prompt-textarea"
+          placeholder="写下画面、镜头、风格或任何想法…&#10;输入 @ 可引用已上传的图片或视频，提交时自动转为 @ImageN / @VideoN。"
+          onChange={(text, mentions) => onUpdate(node.id, { text, mentions })}
+        />
+      ) : (
+        <textarea className="c-textarea c-prompt-main" rows={4} value={node.text} placeholder="写下画面、镜头、风格或任何想法…&#10;这段文字会实时传给已连接的下游节点。"
+          onChange={(e) => onUpdate(node.id, { text: e.target.value })} spellCheck={false} data-testid="prompt-textarea" />
+      )}
+      <div className="c-prompt-foot"><span className="c-live-dot" /><span>实时输出到下游</span><span className="c-prompt-foot-hint">{mentionEditing ? '@ 引用上传素材 · ' : ''}拖动右侧端口连线</span></div>
     </>
   );
 }
@@ -249,18 +356,21 @@ function AssetBody({ node, onUpdate, onPickFile }: { node: AssetNode; onUpdate: 
       <input ref={inputRef} type="file" accept={ACCEPTED_IMAGE_TYPES} hidden data-testid="asset-file-input"
         onChange={(e) => { const files = e.target.files; if (files) void accept(files); e.currentTarget.value = ''; }} />
       {node.asset ? (
-        <div className="c-asset-preview" data-testid="asset-preview">
-          <img src={node.asset.dataUrl} alt={node.asset.name} />
-          <span className="c-asset-badge">已载入素材</span>
-          <div className="c-asset-meta">
-            <span className="c-asset-name" title={node.asset.name}>{node.asset.name}</span>
-            <span className="c-asset-size">{formatBytes(node.asset.size)}</span>
+        <>
+          <div className="c-asset-preview" data-testid="asset-preview">
+            <img src={node.asset.dataUrl} alt={node.asset.name} />
+            <span className="c-asset-badge">已载入素材</span>
+            <div className="c-asset-meta">
+              <span className="c-asset-name" title={node.asset.name}>{node.asset.name}</span>
+              <span className="c-asset-size">{formatBytes(node.asset.size)}</span>
+            </div>
           </div>
-          <div className="c-asset-actions">
+          {/* Same visible 替换 / 移除 controls as 视频素材. Kept outside the fixed-height overflow:hidden preview so they are never clipped. */}
+          <div className="c-asset-actions c-image-asset-actions" data-testid="asset-actions">
             <button type="button" className="c-mini-btn" onClick={() => inputRef.current?.click()} disabled={running} data-testid="asset-replace"><Upload size={12} />替换</button>
             <button type="button" className="c-mini-btn danger" onClick={() => onUpdate(node.id, { asset: undefined })} disabled={running} data-testid="asset-remove"><X size={12} />移除</button>
           </div>
-        </div>
+        </>
       ) : (
         <button type="button" className={`c-dropzone${dragOver ? ' is-over' : ''}`} disabled={reading}
           onClick={() => inputRef.current?.click()} data-testid="asset-dropzone"
@@ -330,8 +440,15 @@ function VideoAssetBody({ node, onUpdate, onPickVideo }: { node: VideoAssetNode;
 
 /* ------------------------------ bound prompt / local fallback ------------------------------ */
 
-function BoundPrompt({ input, onUpdate, nodeId, draft, placeholder }: { input: BoundInput; onUpdate: Props['onUpdate']; nodeId: string; draft: string; placeholder: string }) {
+function BoundPrompt({ input, onUpdate, nodeId, draft, placeholder, mention }: {
+  input: BoundInput; onUpdate: Props['onUpdate']; nodeId: string; draft: string; placeholder: string;
+  mention?: { assets: MentionAsset[]; mentions: PromptMention[]; onChange: (text: string, mentions: PromptMention[]) => void };
+}) {
   if (!input.connected) {
+    if (mention) {
+      return <MentionTextarea value={draft} mentions={mention.mentions} assets={mention.assets} onChange={mention.onChange}
+        className="c-textarea c-draft" rows={3} placeholder={placeholder} testid="draft-prompt" ariaLabel="本地提示词，输入 @ 引用已上传的图片或视频" />;
+    }
     return <textarea className="c-textarea c-draft" rows={2} value={draft} placeholder={placeholder}
       onChange={(e) => onUpdate(nodeId, { draftPrompt: e.target.value })} data-testid="draft-prompt" spellCheck={false} />;
   }
@@ -757,6 +874,7 @@ function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPi
   const fromImage = mode === 'image';
   const fromVideo = mode === 'video';
   const fromOmni = mode === 'omni';
+  const mentionAssets = collectMentionAssets(nodes);
   const action: 'edit' | 'extend' = node.videoAction === 'extend' ? 'extend' : 'edit';
   const ratios = fromVideo ? VIDEO_V2V_RATIOS : fromImage ? VIDEO_IMAGE_RATIOS : VIDEO_RATIOS;
   const durationValue = String(node.duration);
@@ -779,7 +897,7 @@ function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPi
   }
   const promptLabel = fromOmni ? '创作提示词 · 用 @ 引用素材' : fromVideo ? (action === 'extend' ? '续拍内容' : '编辑要求') : fromImage ? '运动描述' : '画面提示词';
   const promptPlaceholder = fromOmni
-    ? '用 @Image1、@Image2 指代参考图，@Video1、@Video2 指代参考视频，例如：让 @Image1 的主角走进 @Image2 的场景，沿用 @Video1 的运镜和节奏，生成一支全新短片…（未连接文本节点时使用）'
+    ? '输入 @ 自动列出已上传的图片和视频，选中后用文件名作临时引用，提交时自动转为 @Image1/@Image2…、@Video1/@Video2…。例如：让 @主角.png 走进 @场景.jpg，沿用 @运镜.mp4 的节奏生成全新短片…（未连接文本节点时使用）'
     : fromVideo
     ? (action === 'extend'
       ? '描述接下来要发生什么，例如：镜头继续缓慢推近，主体保持一致，不重复原片已有内容…（未连接文本节点时使用）'
@@ -817,7 +935,8 @@ function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPi
       </div>
       <div className="c-prompt-slot">
         <div className="c-label-row"><FieldLabel>{promptLabel}</FieldLabel><span className="c-label-note">{inputs.text?.connected ? '上游文本优先' : '本地输入'}</span></div>
-        <BoundPrompt input={inputs.text || { connected: false, value: '', sourceLabel: '' }} nodeId={node.id} draft={node.draftPrompt} onUpdate={onUpdate} placeholder={promptPlaceholder} />
+        <BoundPrompt input={inputs.text || { connected: false, value: '', sourceLabel: '' }} nodeId={node.id} draft={node.draftPrompt} onUpdate={onUpdate} placeholder={promptPlaceholder}
+          mention={{ assets: mentionAssets, mentions: node.draftMentions || [], onChange: (draftPrompt, draftMentions) => onUpdate(node.id, { draftPrompt, draftMentions }) }} />
       </div>
       {fromVideo ? (
         <>

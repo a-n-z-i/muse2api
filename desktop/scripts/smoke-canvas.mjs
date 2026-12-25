@@ -961,6 +961,110 @@ async function waitSaved(timeout = 6000) {
   assert((await node('video').locator('.c-result-caption').innerText()).includes('全能参考'), 'restored omni result caption wrong');
   console.log('PASS: reload restores 全能参考 mode, both bound ports, two local images + two local videos from IndexedDB, reference counter 6/10 and the omni result');
 
+  /* ========== 10e. v2.6.0 图片素材替换/移除可见可点 + 提示词输入 @ 弹出上传素材、提交时转换 @ImageN/@VideoN ========== */
+  await applyTemplate('blank', '未命名画布');
+  await page.click('[data-testid="canvas-add-prompt"]'); await sleep(650);
+  await page.click('[data-testid="canvas-add-asset"]'); await sleep(650);
+  await page.click('[data-testid="canvas-add-videoAsset"]'); await sleep(650);
+  await page.click('[data-testid="canvas-add-video"]'); await sleep(850);
+  assert(await countNodes() === 4, 'mention setup should have 文本提示 + 图片素材 + 视频素材 + 视频生成');
+  await page.click('[data-testid="canvas-fit"]'); await sleep(700);
+  await page.setInputFiles('[data-testid="asset-file-input"]', fixtureImage);
+  await page.waitForFunction((b64) => { const img = document.querySelector('[data-testid="asset-preview"] img'); return Boolean(img && img.getAttribute('src') === 'data:image/png;base64,' + b64 && img.complete && img.naturalWidth > 0); }, refB64, { timeout: 12000 });
+  // Previously these two buttons sat inside the fixed-height overflow:hidden preview and were clipped out of sight.
+  const imageReplace = node('asset').locator('[data-testid="asset-replace"]'); const imageRemove = node('asset').locator('[data-testid="asset-remove"]');
+  const actionProbe = async (loc) => loc.evaluate((el) => { const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { visible: Boolean(el.offsetWidth && el.offsetHeight), hit: Boolean(hit && (hit === el || el.contains(hit))), w: Math.round(r.width), h: Math.round(r.height), text: el.textContent.trim() }; });
+  const replaceProbe = await actionProbe(imageReplace); const removeProbe = await actionProbe(imageRemove);
+  assert(replaceProbe.visible && replaceProbe.hit && replaceProbe.w > 30 && replaceProbe.text.includes('替换'), '图片素材 替换 button should be visible and clickable, not clipped: ' + JSON.stringify(replaceProbe));
+  assert(removeProbe.visible && removeProbe.hit && removeProbe.w > 30 && removeProbe.text.includes('移除'), '图片素材 移除 button should be visible and clickable, not clipped: ' + JSON.stringify(removeProbe));
+  await page.setInputFiles(`${nodeSel('videoAsset')} [data-testid="video-asset-file-input"]`, demoReel);
+  await page.waitForFunction((sel) => { const v = document.querySelector(sel); return Boolean(v && /^data:video\/mp4;base64,/.test(v.getAttribute('src') || '') && v.readyState >= 1); }, `${nodeSel('videoAsset')} [data-testid="video-asset-preview-el"]`, { timeout: 15000 });
+  assert(await actionProbe(node('videoAsset').locator('[data-testid="video-asset-replace"]')).then((p) => p.visible && p.hit) && await actionProbe(node('videoAsset').locator('[data-testid="video-asset-remove"]')).then((p) => p.visible && p.hit), 'video asset replace/remove should stay visible');
+  // Real clicks through the visible 替换 file chooser, then 移除, then upload again for the mention scenario.
+  const [replaceChooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), imageReplace.click()]);
+  await replaceChooser.setFiles(genResultPng);
+  await page.waitForFunction((b64) => document.querySelector('[data-testid="asset-preview"] img')?.getAttribute('src') === 'data:image/png;base64,' + b64, genB64, { timeout: 12000 });
+  assert((await node('asset').locator('[data-testid="asset-preview"]').innerText()).includes('canvas-result.png'), '图片素材 替换 did not switch to the chosen file');
+  await imageRemove.click(); await sleep(450);
+  assert(await node('asset').locator('[data-testid="asset-preview"]').count() === 0 && await node('asset').locator('[data-testid="asset-dropzone"]').count() === 1, '图片素材 移除 should clear the preview and show dropzone');
+  await page.setInputFiles('[data-testid="asset-file-input"]', fixtureImage);
+  await page.waitForFunction((b64) => document.querySelector('[data-testid="asset-preview"] img')?.getAttribute('src') === 'data:image/png;base64,' + b64, refB64, { timeout: 12000 });
+  console.log('PASS: 图片素材 now shows hit-testable 替换 / 移除 controls below the preview just like 视频素材; real file-chooser replace → 移除 → re-upload all work');
+
+  await dragLocators(node('prompt').locator('.c-port[data-port-dir="out"][data-port-id="text"]'), node('video').locator('.c-port[data-port-dir="in"][data-port-id="text"]'));
+  assert(await node('prompt').locator('[data-testid="prompt-textarea"]').getAttribute('aria-autocomplete') === 'list', 'text prompt feeding a video node should enable the @ mention picker');
+  await node('video').locator('[data-testid="video-mode-reference"]').click(); await sleep(450);
+  await page.click('[data-testid="canvas-fit"]'); await sleep(650);
+  const promptArea = node('prompt').locator('[data-testid="prompt-textarea"]');
+  await promptArea.fill('让 @'); await sleep(450);
+  await page.waitForSelector('[data-testid="mention-menu"]', { timeout: 5000 });
+  const mentionRows = await page.locator('[data-testid^="mention-option-"]').evaluateAll((els) => els.map((el) => ({ kind: el.dataset.assetKind, name: el.dataset.assetName, text: el.textContent.trim() })));
+  assert(mentionRows.length === 2 && mentionRows[0].kind === 'image' && mentionRows[0].name === 'playground-ref.png' && mentionRows[1].kind === 'video' && mentionRows[1].name === 'reel-1.mp4', 'typing @ should list uploaded images first then uploaded videos: ' + JSON.stringify(mentionRows));
+  assert(await page.locator('[data-testid="mention-menu"] img').count() === 1 && await page.locator('[data-testid="mention-menu"] video').count() === 1, 'mention rows should show real image/video thumbnails');
+  assert((await page.locator('[data-testid="mention-menu"]').innerText()).includes('提交时自动转为 @ImageN / @VideoN'), 'mention menu should explain canonical conversion at submit');
+  await shot('canvas-24-mention-picker-1440.png');
+  // Typing a query filters the uploaded assets; Enter chooses with the keyboard.
+  await promptArea.fill('让 @play'); await sleep(350);
+  assert(await page.locator('[data-testid^="mention-option-"]').count() === 1 && await page.locator('[data-testid="mention-option-image-1"]').getAttribute('data-asset-name') === 'playground-ref.png', 'typing @play should filter to the uploaded playground-ref.png image');
+  await promptArea.press('Enter'); await sleep(500);
+  const afterImageMention = await promptArea.inputValue();
+  assert(afterImageMention === '让 @playground-ref.png ', 'choosing the image should insert its readable label, not a hard-coded number: ' + JSON.stringify(afterImageMention));
+  assert(await page.locator('[data-testid="mention-menu"]').count() === 0, 'choosing a mention should close the picker');
+  await promptArea.fill('让 @playground-ref.png 走进 @reel'); await sleep(400);
+  assert(await page.locator('[data-testid^="mention-option-"]').count() === 1 && await page.locator('[data-testid^="mention-option-video-"]').getAttribute('data-asset-name') === 'reel-1.mp4', 'typing @reel should filter to the uploaded reel-1.mp4 video');
+  await promptArea.press('Enter'); await sleep(500);
+  const afterVideoMention = await promptArea.inputValue();
+  assert(afterVideoMention === '让 @playground-ref.png 走进 @reel-1.mp4 ', 'choosing the video should insert its readable filename label: ' + JSON.stringify(afterVideoMention));
+  const VISIBLE_MENTION_PROMPT = '让 @playground-ref.png 走进 @reel-1.mp4 的镜头里，生成一支全新的商品短片';
+  await promptArea.fill(VISIBLE_MENTION_PROMPT); await sleep(500);
+  assert(await page.locator('[data-testid="mention-menu"]').count() === 0, 'picker should close once the readable mention is followed by a space');
+  assert(await promptArea.inputValue() === VISIBLE_MENTION_PROMPT && !VISIBLE_MENTION_PROMPT.includes('@Image') && !VISIBLE_MENTION_PROMPT.includes('@Video'), 'editor should keep readable labels before submit');
+  const savedMentionState = await page.waitForFunction(({ pid, visible }) => { try { const g = JSON.parse(localStorage.getItem('muse2api_canvas_v1')); const p = g.nodes.find((n) => n.id === pid); const a = g.nodes.find((n) => n.type === 'asset'); const va = g.nodes.find((n) => n.type === 'videoAsset'); if (!p || p.text !== visible || p.mentions?.length !== 2 || !a?.asset?.id || !va?.draftVideoId) return false; return p.mentions[0].assetId === a.asset.id && p.mentions[0].kind === 'image' && p.mentions[0].label === '@playground-ref.png' && p.mentions[0].name === 'playground-ref.png' && p.mentions[1].assetId === va.draftVideoId && p.mentions[1].kind === 'video' && p.mentions[1].label === '@reel-1.mp4'; } catch (_) { return false; } }, { pid: await attrOf('prompt', 'data-node-id'), visible: VISIBLE_MENTION_PROMPT }, { timeout: 10000 });
+  assert(savedMentionState, 'autosave should persist readable prompt + two stable id mentions (never numeric tokens yet)');
+  const videosBeforeMention = captured.videos.length;
+  await node('video').locator('[data-testid="run-video"]').click();
+  await waitStatus('video', 'running', 3000);
+  assert(await waitIdle('video') === 'success', 'omni generation with named @ mentions failed');
+  assert(captured.videos.length === videosBeforeMention + 1, 'named mention run should POST /v1/videos exactly once');
+  const mentionReq = captured.videos[captured.videos.length - 1];
+  const CANONICAL_PROMPT = '让 @Image1 走进 @Video1 的镜头里，生成一支全新的商品短片';
+  assert(mentionReq.prompt === CANONICAL_PROMPT, 'submitted prompt should convert readable mentions to exact @Image1/@Video1 (digits, no braces): ' + JSON.stringify(mentionReq.prompt));
+  assert(!/@(?:Image|Video)\{/.test(mentionReq.prompt) && !mentionReq.prompt.includes('@playground-ref.png') && !mentionReq.prompt.includes('@reel-1.mp4'), 'submitted prompt must contain canonical numeric tokens only');
+  assert(JSON.stringify(mentionReq.images) === JSON.stringify([`data:image/png;base64,${refB64}`]), 'mentioned uploaded image should be auto-attached byte-exact as images[0] even without a wire/tray upload');
+  assert(JSON.stringify(mentionReq.videos) === JSON.stringify([`data:video/mp4;base64,${reel1B64}`]), 'mentioned uploaded video should be auto-attached byte-exact as videos[0]');
+  assert(mentionReq.video_mode === 'reference' && Number(mentionReq.duration) === 8 && mentionReq.size === '16:9', 'mention-generated omni request envelope wrong: ' + JSON.stringify({ mode: mentionReq.video_mode, duration: mentionReq.duration, size: mentionReq.size }));
+  assert((await node('video').locator('.c-result-caption').innerText()).includes('全能参考'), 'mention-generated omni result should render as 全能参考');
+  await page.click('[data-testid="canvas-fit"]'); await sleep(700);
+  await shot('canvas-25-mention-submitted-1440.png');
+  console.log('PASS: typing @ in 文本提示 opens a portal picker listing uploaded image + video with thumbnails/types; filtering + Enter inserts readable @filename labels; autosave keeps readable text + two asset ids; submitting converts ONLY in the request to exact @Image1 / @Video1 (no braces, filenames gone) and auto-attaches both referenced uploads byte-exact → omni result success');
+
+  await page.reload();
+  await page.waitForSelector(`${nodeSel('prompt')} [data-testid="prompt-textarea"]`, { timeout: 30000 });
+  await sleep(700);
+  assert(await node('prompt').locator('[data-testid="prompt-textarea"]').inputValue() === VISIBLE_MENTION_PROMPT, 'readable mention prompt should survive reload');
+  const reloadedMentions = JSON.parse(await page.evaluate(() => localStorage.getItem('muse2api_canvas_v1'))).nodes.find((n) => n.type === 'prompt').mentions;
+  assert(reloadedMentions?.length === 2 && reloadedMentions[0].label === '@playground-ref.png' && reloadedMentions[1].label === '@reel-1.mp4', 'mention id metadata should survive normalization/reload');
+  // Second path: local prompt inside the video node. Removing the upstream text node frees the local MentionTextarea.
+  await node('prompt').locator('[data-testid="node-delete-prompt"]').click(); await sleep(650);
+  const localMentionArea = node('video').locator('[data-testid="draft-prompt"]');
+  assert(await localMentionArea.count() === 1, 'video local prompt should appear after removing upstream text');
+  await localMentionArea.fill('参考 @reel'); await sleep(450);
+  assert(await page.locator('[data-testid^="mention-option-"]').count() === 1 && await page.locator('[data-testid^="mention-option-video-"]').getAttribute('data-asset-name') === 'reel-1.mp4', 'video local prompt @ picker should also list uploaded assets');
+  await localMentionArea.press('Enter'); await sleep(450);
+  assert(await localMentionArea.inputValue() === '参考 @reel-1.mp4 ', 'local prompt should insert the readable video label');
+  const LOCAL_VISIBLE_PROMPT = '参考 @reel-1.mp4 的运镜与节奏，创作一支全新的短片';
+  await localMentionArea.fill(LOCAL_VISIBLE_PROMPT); await sleep(450);
+  const beforeLocalRun = captured.videos.length;
+  await node('video').locator('[data-testid="run-video"]').click();
+  await waitStatus('video', 'running', 3000);
+  assert(await waitIdle('video') === 'success', 'local-prompt omni generation with named mention failed');
+  assert(captured.videos.length === beforeLocalRun + 1, 'local mention run should POST /v1/videos exactly once');
+  const localReq = captured.videos[captured.videos.length - 1];
+  assert(localReq.prompt === '参考 @Video1 的运镜与节奏，创作一支全新的短片', 'local prompt mention should convert to @Video1: ' + JSON.stringify(localReq.prompt));
+  assert(localReq.video_mode === 'reference' && localReq.images === undefined && JSON.stringify(localReq.videos) === JSON.stringify([`data:video/mp4;base64,${reel1B64}`]), 'video-only mention should attach just the referenced video and omit images[]');
+  await page.waitForFunction(({ id, visible }) => { try { const n = JSON.parse(localStorage.getItem('muse2api_canvas_v1')).nodes.find((x) => x.id === id); return n?.draftPrompt === visible && n?.draftMentions?.length === 1 && n.draftMentions[0].label === '@reel-1.mp4' && n.draftMentions[0].kind === 'video'; } catch (_) { return false; } }, { id: await attrOf('video', 'data-node-id'), visible: LOCAL_VISIBLE_PROMPT }, { timeout: 10000 });
+  console.log('PASS: reload restores readable mentions + ids; video node local prompt also offers the @ picker, persists draftMentions and converts when submitted (@reel-1.mp4 → @Video1, video-only omit images)');
+
   /* ========== 11. responsive: 1221 boundary, 1120 folded rail, docked expand ========== */
   await applyTemplate('pipeline', '灵感流水线');
   await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setContentSize(1221, 900); });

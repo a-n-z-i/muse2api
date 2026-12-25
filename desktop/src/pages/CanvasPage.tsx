@@ -18,6 +18,7 @@ import {
 } from '../canvas/assets';
 import { CanvasNodeView, type NodeInputStates } from '../canvas/CanvasNode';
 import { CanvasGroupView } from '../canvas/CanvasGroup';
+import { activePromptMentions, collectMentionAssets, resolvePromptMentions } from '../canvas/mentions';
 import '../styles/canvas.css';
 import {
   EXPORT_FORMAT, GRAPH_VERSION, GROUP_COLOR_PRESETS, GROUP_MIN_H, GROUP_MIN_W, LIBRARY_ORDER, MAX_UNDO_STEPS,
@@ -25,7 +26,7 @@ import {
   createGroupFromRect, createNode, createTemplate, duplicateNode, edgeMidpoint, edgePath, exportWorkflowText, freshRun,
   loadGraph, newId, nodeLabel, nodesInGroup, outputValue, parseWorkflowText, saveGraph, topoOrder,
   type CanvasEdge, type CanvasGroup, type CanvasNode, type CanvasNodeType, type ChatMessage, type ChatNode, type GraphDoc,
-  type ImageNode, type PortType, type PromptNode, type RefAsset, type RunInfo, type TemplateId, type VideoNode,
+  type ImageNode, type PortType, type PromptMention, type PromptNode, type RefAsset, type RunInfo, type TemplateId, type VideoNode,
 } from '../canvas/model';
 
 interface ViewState { x: number; y: number; zoom: number; }
@@ -959,6 +960,25 @@ export function CanvasPage() {
     return local;
   }
 
+  /** Mention metadata travels with the visible prompt: an upstream 文本提示 node's own map, or the video node's local draft. */
+  function promptMentionsFor(node: VideoNode): PromptMention[] {
+    const incoming = edgesRef.current.find((e) => e.to.node === node.id && e.to.port === 'text');
+    if (incoming) {
+      const src = nodesRef.current.find((n) => n.id === incoming.from.node);
+      return src?.type === 'prompt' ? (src.mentions || []) : [];
+    }
+    return node.draftMentions || [];
+  }
+
+  /** Stable asset id for an attachment coming from an uploaded 图片素材 / 视频素材 port; generated upstream media has no uploaded id. */
+  function uploadedAssetIdAtInput(nodeId: string, port: 'image' | 'video'): string {
+    const incoming = edgesRef.current.find((e) => e.to.node === nodeId && e.to.port === port);
+    const src = nodesRef.current.find((n) => n.id === incoming?.from.node);
+    if (port === 'image' && src?.type === 'asset' && src.asset?.dataUrl) return src.asset.id;
+    if (port === 'video' && src?.type === 'videoAsset' && src.draftVideo?.dataUrl) return src.draftVideo.id;
+    return '';
+  }
+
   async function asReferenceDataUrl(url: string): Promise<string> {
     const v = url.trim(); if (!v) throw new Error('上游图像为空');
     if (v.startsWith('data:')) return v;
@@ -1218,15 +1238,27 @@ export function CanvasPage() {
     const what = fromVideo ? (action === 'extend' ? '续拍要求' : '编辑要求') : fromImage ? '运动描述' : fromOmni ? '创作提示词' : '视频提示词';
     const failLabel = fromVideo ? (action === 'extend' ? '视频续拍失败' : '视频编辑失败') : fromImage ? '图生视频失败' : fromOmni ? '全能参考生成失败' : '视频生成失败';
     let prompt = ''; let refs: string[] = []; let videos: string[] = [];
+    // Stable uploaded-asset ids aligned with refs[]/videos[]. Only used to turn readable @ mentions into canonical tokens.
+    const imageIds: string[] = []; const videoIds: string[] = [];
+    let mentionSource: PromptMention[] = []; let usedMentions: PromptMention[] = [];
     try {
       prompt = resolvePromptText(snapshot, what);
-      if (fromImage) refs = [await resolveReference(snapshot, '起始首帧')];
+      mentionSource = promptMentionsFor(snapshot);
+      usedMentions = activePromptMentions(prompt, mentionSource);
+      if (fromImage) {
+        refs = [await resolveReference(snapshot, '起始首帧')];
+        imageIds.push(uploadedAssetIdAtInput(id, 'image') || snapshot.draftImage?.id || '');
+      }
       if (fromVideo) {
         videos = [await resolveVideoReference(snapshot)];
+        videoIds.push(uploadedAssetIdAtInput(id, 'video') || snapshot.draftVideo?.id || '');
         // 视频生视频也可以同时带参考图（橙色「参考图输入」或节点内本地上传的 draftImage）。
         // 之前这里只收 videos，导致接了「图片素材」的橙色线后图片根本没有进入请求体；现在一并送入 images[]。
         const boundImage = edgesRef.current.some((e) => e.to.node === id && e.to.port === 'image');
-        if (boundImage || snapshot.draftImage?.dataUrl) refs = [await resolveReference(snapshot, '参考图')];
+        if (boundImage || snapshot.draftImage?.dataUrl) {
+          refs = [await resolveReference(snapshot, '参考图')];
+          imageIds.push(uploadedAssetIdAtInput(id, 'image') || snapshot.draftImage?.id || '');
+        }
       }
       if (fromOmni) {
         // 全能参考：橙色图片端口/紫色视频端口（若接线）排在前面，随后按节点内素材托盘的添加顺序依次送入。
@@ -1236,16 +1268,43 @@ export function CanvasPage() {
         if (missing.length) throw new Error(`有 ${missing.length} 个本地参考素材尚未从本机缓存恢复，请稍候片刻重试，或移除后重新上传`);
         const boundImage = edgesRef.current.some((e) => e.to.node === id && e.to.port === 'image');
         const boundVideo = edgesRef.current.some((e) => e.to.node === id && e.to.port === 'video');
-        if (boundImage) refs.push(await resolveReference(snapshot, '参考图'));
-        if (boundVideo) videos.push(await resolveVideoReference(snapshot));
+        if (boundImage) { refs.push(await resolveReference(snapshot, '参考图')); imageIds.push(uploadedAssetIdAtInput(id, 'image')); }
+        if (boundVideo) { videos.push(await resolveVideoReference(snapshot)); videoIds.push(uploadedAssetIdAtInput(id, 'video')); }
         for (const r of local) {
-          if (/^data:image\//.test(r.dataUrl)) refs.push(r.dataUrl);
-          else if (/^data:video\//.test(r.dataUrl)) videos.push(r.dataUrl);
+          if (/^data:image\//.test(r.dataUrl)) { refs.push(r.dataUrl); imageIds.push(r.id); }
+          else if (/^data:video\//.test(r.dataUrl)) { videos.push(r.dataUrl); videoIds.push(r.id); }
+        }
+        // v2.6.0: an @ mention of another uploaded canvas asset (not wired/local yet) opts it into this omni request.
+        // Extras are appended in first-appearance order within their media kind; canonical numbers come from the real arrays.
+        const localBytes = local.reduce((sum, r) => sum + (Number(r.size) || 0), 0);
+        let extraBytes = 0;
+        if (usedMentions.length) {
+          const registry = collectMentionAssets(nodesRef.current);
+          const byTextOrder = [...usedMentions].sort((a, b) => prompt.indexOf(a.label) - prompt.indexOf(b.label));
+          for (const mention of byTextOrder) {
+            if (imageIds.includes(mention.assetId) || videoIds.includes(mention.assetId)) continue;
+            const asset = registry.find((a) => a.id === mention.assetId);
+            if (!asset) continue; // reported below with the readable name, never silently renumbered
+            if (asset.kind === 'video') { videos.push(asset.dataUrl); videoIds.push(asset.id); }
+            else { refs.push(asset.dataUrl); imageIds.push(asset.id); }
+            extraBytes += asset.size;
+          }
         }
         if (!refs.length && !videos.length) throw new Error('全能参考至少需要一张参考图或一段参考视频：请上传素材，或连接图片素材/视频素材后再运行');
-        if (refs.length + videos.length > MAX_REFERENCE_IMAGES) throw new Error(`全能参考素材合计最多 ${MAX_REFERENCE_IMAGES} 个（当前 ${refs.length} 张图 + ${videos.length} 段视频）；请断开多余端口或移除部分素材`);
-        const localBytes = local.reduce((sum, r) => sum + (Number(r.size) || 0), 0);
-        if (localBytes > MAX_REFERENCE_TOTAL_BYTES) throw new Error(`本地参考素材合计超过 ${MAX_REFERENCE_TOTAL_BYTES / (1024 * 1024)} MiB，请移除或压缩部分素材`);
+        if (refs.length + videos.length > MAX_REFERENCE_IMAGES) throw new Error(`全能参考素材合计最多 ${MAX_REFERENCE_IMAGES} 个（当前 ${refs.length} 张图 + ${videos.length} 段视频，含提示词 @ 自动纳入的上传素材）；请断开多余端口、移除部分素材或删除多余的 @ 引用`);
+        if (localBytes + extraBytes > MAX_REFERENCE_TOTAL_BYTES) throw new Error(`本地与提示词引用的参考素材合计超过 ${MAX_REFERENCE_TOTAL_BYTES / (1024 * 1024)} MiB，请移除或压缩部分素材`);
+      }
+      // Editing shows readable labels; only now, against this request's actual attachments, emit @Image1/@Video1…
+      const tokenById = new Map<string, string>();
+      imageIds.forEach((assetId, i) => { if (assetId) tokenById.set(assetId, `@Image${i + 1}`); });
+      videoIds.forEach((assetId, i) => { if (assetId) tokenById.set(assetId, `@Video${i + 1}`); });
+      if (usedMentions.length) {
+        const resolved = resolvePromptMentions(prompt, mentionSource, tokenById);
+        if (resolved.missing.length) {
+          const names = resolved.missing.map((m) => m.name || m.label).join('」「');
+          throw new Error(`提示词引用的素材「${names}」没有参与本次生成：请确认它仍上传在画布上；全能参考会自动纳入被引用的上传素材，其他方式请先接入对应的参考端口，或删除该 @ 引用`);
+        }
+        prompt = resolved.text;
       }
     } catch (e) { markInvalid(id, (e as Error).message); return false; }
     markRunning(id, started, fromVideo
@@ -1546,13 +1605,17 @@ export function CanvasPage() {
               })() : null}
             </svg>
 
-            {nodes.map((node) => (
+            {nodes.map((node) => {
+              const mentionEditing = node.type === 'video' || (node.type === 'prompt' && edges.some((e) => e.from.node === node.id && e.from.port === 'text' && nodes.some((n) => n.id === e.to.node && n.type === 'video' && e.to.port === 'text')));
+              return (
               <CanvasNodeView
                 key={node.id} node={node} nodes={nodes} inputs={inputStates[node.id] || {}} selected={selectedNodeIds.includes(node.id)} now={now} panOnly={spaceHeld || canvasMode === 'hand'}
                 onSelect={onSelectNode} onDragStart={startNodeDrag} onUpdate={updateNode} onDelete={deleteNode} onDuplicate={duplicateNodeById}
                 onRun={(id) => { void runNode(id); }} onStartConnect={startConnect} onPickFile={pickFile} onPickVideo={pickVideoFile} onAddOmniRefs={addOmniRefs}
+                mentionsEnabled={mentionEditing}
               />
-            ))}
+              );
+            })}
           </div>
 
           {nodes.length === 0 ? (
