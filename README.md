@@ -63,113 +63,6 @@
 
 ---
 
-## 🎬 推荐：COOL AI — 电商 AI 视频与图片一站式创作
-
-上传一张商品图，就能做出口播带货视频、剧情带货短剧和整套电商详情页。
-
-- **口播带货视频**：自动写脚本、分镜和台词，一键生成真人口播带货视频
-- **剧情带货视频**：反转短剧、对话短剧、剧情植入，自动编剧、分镜、出片
-- **电商详情图**：一张白底图，一键生成首图、场景图、卖点图、细节图、对比图整套
-- **AI 图片与工具**：商品精修、GIF 动图、数字人、字幕擦除、画质增强
-
-👉 立即体验：[www.coolai.mov](https://www.coolai.mov/?utm_source=github&utm_medium=readme&utm_campaign=muse2api)
-
-### 🎬 Recommended: COOL AI — AI video & image studio for e-commerce
-
-Upload one product photo and get talking-head sales videos, story-style ad shorts and a complete product detail-page image set.
-
-- **Talking-head sales videos**: script, shots and lines written for you, generated in one click
-- **Story ads**: twist, dialogue and product-placement shorts, scripted and storyboarded automatically
-- **Product detail images**: hero, lifestyle, selling-point, detail and comparison images from one white-background photo
-- **More tools**: product retouching, GIF animations, digital humans, subtitle removal, upscaling
-
-👉 Try it: [www.coolai.mov](https://www.coolai.mov/?utm_source=github&utm_medium=readme&utm_campaign=muse2api)
-
-
----
-
-
-## v1.6.20 升级事项
-
-- **修复多参考图编辑误返参考原图或等待超时（#100）**：图片查看器（`_full_image_src`）取原图时先快照打开前页面已有的全部 `<img>` 地址，并严格限定只读取 `[role=dialog]` 弹窗内新挂载的原图（排除用户上传气泡 `group/msg` 等区域），彻底解决双参考图局部重绘时 `1024x1024` 标注参考图抢占成品、以及三参考图命中上传哈希后误把真缩略图拉黑导致等待超时的问题；若查看器异常命中参考图哈希，自动回退读取当前结果卡片而不拉黑成品。
-- **单图 `[图1]` / `@Image1` 角色对照与强制直出免反问**：当提示词包含 `[图1]` / `@Image1` 标记时，即便只上传 **1 张**参考图也自动输出附件角色对照，不再强行套用「必须作为第 0 秒起始第一帧」指令（避免商品在中后段镜头出场时与开场分镜冲突；无标记的普通单图仍保持首帧图生视频）；视频与生图提示词同步加固「直出执行铁律」，禁止 Muse 助手在出片前因台词字速或细微设定差异停下来反问等定版。
-- **视频公平轮询选号、周重置时间冷却与新限额码识别（#101、#102）**：视频选号排序改为「避开失败代理 → 最久未用（`last_used`） → 24h 成片数最少」，防止单个未出片异常号因 `24h视频: 0条` 反复粘滞吸单（#101）；周/7 天视频限额冷却优先解析账号额度快照中的真实 `weekly_reset` 日期（无快照时回退 7 天冷却）；补齐 `video_daily_budget_exhausted — Your video limit for the last 7 days has been reached.` 识别并自动冷却换号（#102）。
-- **Windows 无黑窗检查与管理台导号体验优化（#103、#104）**：Windows 下由 `pythonw.exe` 运行时为后台 Git 子进程附加 `CREATE_NO_WINDOW`，消除版本检查弹窗闪烁（#103）；管理台导入账号请求报错后自动重拉账号池与统计，避免部分写入或响应丢失时页面停留在旧数量（#104）。**只需更新服务，浏览器扩展（1.0.3）与油猴脚本（1.1.2）无需升级。**
-
-**English:** v1.6.20 scopes full-size lightbox image extraction strictly to newly mounted dialog images so multi-reference user previews never hijack results or blacklist the generated thumbnail into timeout (#100); enables `[图1]` / `@Image1` attachment legends for single-image prompts without forcing frame-0 I2V and forbids pre-generation editorial confirmation pauses; switches video account scheduling to least-recently-used round-robin, cools weekly-exhausted accounts until their parsed `weekly_reset` date when available (#101), and detects `video_daily_budget_exhausted` 7-day limit messages for instant failover (#102); plus hides background Git console flashes under `pythonw.exe` on Windows (#103) and refreshes the account pool after import errors (#104). Update the service only; extension (`1.0.3`) and userscript (`1.1.2`) are unchanged.
-
-
-## v1.6.19 升级事项
-
-- **参考图 8 MiB 内联预算预压缩与上传拒收秒级快败（#92）**：适配 `muse.ai` 输入框多图共享 8 MiB 内联总预算限制（超预算 WebP/大图会被前端直接拒收），上传前通过 FFmpeg 按 7 MiB 安全预算公平分配并自动预转码为 JPEG；捕获输入框附件拒收提示（`too large to attach` 等）时 1 秒内立即返回 `MuseAttachmentRejectedError`，不再空等 60 秒或无意义切换第二账号重传。
-- **视频周/7 天额度冷却换号、丢附件 30s 兜底与异代理故障转移（#92、#95、#97）**：
-  - 修复单号命中周/过去 7 天视频额度上限时未继续换号的问题：自动将该号视频通道冷却 7 天（生图与对话不受影响）并在同一任务内无缝切换池内健康账号继续出片；当池内所有可用账号均在冷却中时，`POST /v1/videos` 立即返回 `HTTP 503 无可用渠道` 供上游网关秒切渠道。
-  - 精细区分「正在生成」前置状态气泡（继续等待至任务超时，不在 420 秒重提吞配额）与「成品好了/视频已生成」完成宣称：若模型宣称已完成但逾 **30 秒**仍未挂载任何媒体卡片，或单账号返回风控/异常占位（`This message couldn’t be displayed.` / 自建 `Scheduled task`），或网关 30 秒 `Still sending` 未确认送达（`MuseDeliveryError`，额外提供 `MUSE2API_DELIVERY_RETRIES=1` 次重试），均自动换号重试且**优先挑选不同代理出口**的账号；同时忽略 `presentation-file` 非媒体文档卡片对拒答/通道按钮点击的干扰。
-- **更新链路专属 GitHub 加速前缀与代理支持（#99，已由 Fork 更新通道取代）**：`GITHUB_PROXY_PREFIX`、`GITHUB_UPDATE_PROXY`、`MUSE2API_GITHUB_TIMEOUT` 现在只作用于我的 Fork（`PLFENG/muse2api`）的版本检查与显式升级，支持 `raw.githubusercontent.com` 与 `git ls-remote/fetch`，不影响 muse.ai / Chromium 业务流量；更新通道不再使用 `GITHUB_TOKEN`，也不含任何推送代码。
-
-**English:** v1.6.19 adds FFmpeg fair-share pre-compression for Muse's 8 MiB inline image budget and fast-fail composer rejection detection (#92); fixes intra-task failover on weekly/7-day video quota exhaustion (7-day video-only cooldown + HTTP 503 fast-fail when the entire pool is cooling), 30s missing-attachment failover on completion claims, proxy-diverse retries on `Still sending` (`MuseDeliveryError`), and single-account `couldn't be displayed` / `Scheduled task` rotation (#92, #95, #97); and adds updater-only `GITHUB_PROXY_PREFIX` & `GITHUB_UPDATE_PROXY` options with token-leak protection and direct fallback (#99). Update the service only; extension (`1.0.3`) and userscript (`1.1.2`) are unchanged.
-
-
-## v1.6.18 升级事项
-
-- **视频回传（#98、#92、#95）**：先收到「正在生成」再出现视频卡片时，继续等待至原任务时限。封面、空卡片和文档预览不算成片；不因等待满 420 秒而重新提交。明确拒答、服务故障与额度不足仍分别报告。
-- **视频额度和调度（#92、#97）**：明确的周额度耗尽会暂停该号视频调度 6 小时，图片与聊天不受影响。这是本地复查间隔，不是 Muse 的恢复承诺。修复重启重复统计成片、无其他候选账号时重试卡住的问题。
-- **Docker 管理密钥（#94）**：旧容器的自动密钥可能只在容器内部。**重建前**请在受信任的管理终端从已登录面板或旧容器的 `/app/.env` 确认原密钥，在宿主机项目的 `.env` 设定相同的 `MUSE2API_KEY`，备份好数据卷再重建。不要在 Issue、截图或日志中公开密钥。
-- 只读检查、手动升级。浏览器扩展 1.0.3 和油猴脚本 1.1.2 不变。
-
-### 接入和诊断
-
-- **OpenClaw（#91）**：将 `muse-spark` 配为聊天模型不会自动注册本地工具。请在调用端分别接入下方媒体接口：图片用 `POST /v1/images/generations`；视频用 `POST /v1/videos`，保存返回的 `id`，再轮询 `GET /v1/videos/{id}`。只有完成后才取结果；不要在轮询时重复创建任务。对外接入请使用独立前置密钥。
-- **账号需要重新登录（#93）**：登录页只表明该会话需要重新验证，不能据此断言封号或判定限制范围。检查管理页的单号状态、备注、到期时间与视频冷却，先在官网核对账号，再更新对应 Cookie。失败记录与账号状态分开；备份后可通过 `DELETE /admin/tasks/{id}` 删除仍存在的单条已结束记录，已删除的记录无需再次清理。
-- **找不到聊天输入框（#96）**：检查页面是否加载完成，以及部署端的网络、代理连通性、工作区和登录状态。仅凭这一条错误无法确定 Cookie 过期或网络受限。
-
-**English:** Before recreating a pre-1.6.18 container, pin its existing key as `MUSE2API_KEY` in the host `.env` and back up the volume. New Docker-generated keys live in `/app/data/muse2api.key`. Explicit deployment keys take precedence. A weekly video limit pauses video scheduling for six hours before recheck; it is not a confirmed reset. For OpenClaw, configure the image and video endpoints separately from chat.
-
-## v1.6.17 升级事项
-
-- **适配 Muse Video 2 / Muse Image 2（Meta 2026-12-16 发布）**：Muse 网页已经换成新一代模型，视频单段 **4–30 秒**（实测 20 秒、30 秒原样出片，720P / 24fps / 原生音画同步），网关时长范围同步放开到 4–30 秒（超出自动收紧到边界）；`/v1/models` 新增官方模型名 `muse-video-2.0` / `muse-image-2.0`（另有 `muse-video-2` / `muse-image-2` 别名），与 `muse-video` / `muse-image` 走同一条网页通道（网页由助手自动路由，没有可切换的旧模型）。
-- **视频六种画幅**：`21:9` / `16:9` / `4:3` / `1:1` / `3:4` / `9:16` 都会写进生成指令。以前只认 `9:16` 与 `16:9`，传 `1:1` 等比例会出横屏；`size` 传 `1280x720` 这类像素尺寸时按最接近的比例处理。
-- **官方素材写法与视频编辑模式**：提示词可直接用 `@Image1` / `@Video1` / `@Audio1` 指代附件（按类型、按上传顺序编号；旧写法 `[图1]` / `[视频1]` 继续可用，附件对照同时列出两种写法）。`/v1/videos` 新增 `video_mode`：`edit` 按要求修改参考视频、**不续拍**（参考视频自动排到第一个附件，解决换人 / 换装后「不认原视频」）；`extend` 接着参考视频结尾往下拍。**只需更新服务，浏览器扩展（1.0.3）与油猴脚本（1.1.2）无需升级。**
-
-Muse Video 2 / Muse Image 2 support: 4–30 s video durations, official model ids `muse-video-2.0` / `muse-image-2.0`, all six aspect ratios (`21:9` … `9:16`) passed to the prompt, `@Image1` / `@Video1` / `@Audio1` reference tags, and a new `video_mode` (`edit` / `extend`) for `/v1/videos`. Update the service only; extension (`1.0.3`) and userscript (`1.1.2`) are unchanged.
-
-
-## v1.6.16 升级事项
-
-- **滚动 24h 视频额度追踪、自动冷却与任务内无缝换号（#89）**：识别 `muse.ai` 滚动 24 小时视频额度耗尽提示并在 5~10 秒内快速失败（不再傻等 600 秒或误点预约生成）；基于最早出片时间戳智能计算账号视频冷却时长（30 分钟～6 小时阶梯递增，仅限制视频通道，不影响生图与对话），并在同一视频任务内自动换号继续生成；视频选号优先挑选 24h 出片数最少的健康账号，管理台支持查看 `⏳ 冷却` 倒计时、`24h视频` 计数及手动「解除视频冷却」。
-- **管理台登录态校验与镜像同版本提示修复（#87、#88）**：修复公开接口 `/admin/update/check` 返回 200 导致顶栏误报「✓ 已登录」的问题；粘贴保存 API Key 时先通过 `/admin/status` 验真再覆盖，支持回车保存与任意自定义前缀密钥；容器托管部署（`MUSE2API_MANAGED_DEPLOYMENT=1`）在本地与远端版本号一致、仅提交哈希不同时显示「同版本，提交不同」，不再反复弹出升级提醒。**只需更新服务，浏览器扩展（1.0.3）与油猴脚本（1.1.2）无需升级。**
-
-Rolling 24h video quota fast-fail, video-only smart cooldown, lowest-24h-usage scheduling, and intra-task account failover (#89), plus admin API key verification & managed deployment commit-drift notice fixes (#87, #88). Update the service only; extension (`1.0.3`) and userscript (`1.1.2`) are unchanged.
-
-
-## v1.6.15 升级事项
-
-- **修复视频生成超时与内置通道确认拦截（#81、#82、#86、#79）**：适配 `muse.ai` 2026-12 聊天视频懒加载封面卡片改版（`data-hatch-video-wrapper`），自动打开媒体查看器提取真实 `<video>` 视频流并可靠关闭弹窗；提示词预授权且自动点击「改用内置通道」选项；修复「已按你上传的那张图作为第一帧生成」中文回复在附件延迟挂载前被误判为纯文字拒答的问题。
-- **双层静默保活与 One-Tap 30/90 天自动免密续签**：`muse.ai/api/session` 仅续签 48 小时 `hatch_vml` 工作区租约，不延长 30 天 `hatch_sess` 主登录态。现打通原生 One-Tap 免密续签协议：当 `hatch_sess`（`<15 天`）、`hatch_native_auth_device`（`<15 天`）或 `__Host-hatch_one_tap`（`<30 天`）临期，或遇到 `HTTP 401` 时，自动按账号独立代理静默刷新 **30 天 `hatch_sess` + 90 天 `__Host-hatch_one_tap`**；后端操作有效期 `expires_at = min(hatch_vml, hatch_sess)` 保持不变（供调度/统计判最早到期）；桌面账号池展示改为双时钟（2026-12-25）：主徽标显示真正的 30 天登录会话 `hatch_sess`（剩余整天向上取整，29.47 天显示「剩 30 天」并自然递减，持 One-Tap 在不足 15 天时自动续回 30 天），副行明确标注登录会话到期时间与「免密✓自动续」，另起一行显示约 48 小时的「工作区租约 剩 X.XX 天 · 自动续租」。不再把 48h 租约当成会话寿命，也绝不修改真实 Cookie 到期时间戳。
-- **对话多模态看图、长检索不断流与弱网重导航（#22、#77、#61、#85、#84）**：`/v1/chat/completions` 与 `/v1/responses` 支持标准 `image_url` / `input_image` 真实图片上传；放宽助手后台检索阶段（Stop 按钮仍在时）流式等待阈值至 90 秒，防止多阶段排查在 5 秒停顿后被提前截断；`ensure_page` 在 `login_wait > 20s` 时支持两阶段自动重发 `Page.navigate`。
-- **Windows 裸机一键部署与底层加固（#59）**：新增 `deploy/windows/muse2api.bat` 与 `muse2api.ps1` 控制脚本；修复 Chromium CDP `__Host-` 前缀 Cookie 注入丢失及浏览器回写伪造 7 天有效期问题；`Store` 全面加 `RLock`、任务进度写盘节流并定时回收超期临时下载目录。
-- **自 v1.6.12 以来的其它新增能力（v1.6.13 ~ v1.6.14）**：新增 OpenAI 兼容 `GET /v1/videos/{task_id}/content` 视频流端点（#72）、Anthropic `/v1/messages` 纯文本接口与 `x-api-key` 鉴权（#65）、多参考图逐张顺序上传确认（#71）、上游过载时双账号并行竞速生视频（Video Hedge）以及全新侧边栏管理台 UI（#74）。**只需更新服务，浏览器扩展（1.0.3）与油猴脚本（1.1.2）无需升级。**
-
-Lazy-loaded video viewer extraction & built-in channel auto-pick (#81, #82, #86, #79), native One-Tap 30d/90d silent session renewal over per-account proxies, multimodal `image_url` / `input_image` support in `/v1/chat/completions` & `/v1/responses` (#22, #77), multi-stage retrieval stream persistence (#61, #85), two-stage `Page.navigate` retry (#84), and Windows 10/11 bare-metal control scripts (#59). Update the service only; the extension (`1.0.3`) and userscript (`1.1.2`) are unchanged.
-
-
-## v1.6.12 升级事项
-
-- **生成的图片恢复原图尺寸（#62）**：muse.ai 从 2026-11-19 起聊天里只显示约 498px 的缩略图，原图要点开图片查看器才会加载。图片任务现在会自动打开查看器取原图（实测 1344x1792）；取不到时仍返回缩略图，并在服务日志写一条提示。只更新服务即可，插件不用升级。
-
-Generated images are full size again (#62): image tasks open muse.ai's image viewer to fetch the original instead of the ~498px chat thumbnail. Update the service only; the extension is unchanged.
-
-
-## v1.6.11 升级事项
-
-- **扩展必须手动升级至 1.0.3**：先更新服务，从管理页下载本实例的扩展包，替换原扩展目录后在浏览器扩展管理页重新加载；不同浏览器个人资料分别升级。无痕/InPrivate 使用时，需允许扩展在无痕窗口运行。导入只表示保存登录态，请继续测试账号。
-- **检查更新不会自动改动代码或重启**：面板显示真实已安装版本和远端状态，由管理员手动确认升级；已有排队或运行任务时拒绝升级。镜像部署可设置 MUSE2API_MANAGED_DEPLOYMENT=1，通过重建镜像更新。
-- **排队与生成分开计时**：管理页可设置独立排队时限，默认 3600 秒，0 表示不限；图片长任务仍推荐异步任务接口。
-- **视频库使用缩略图**：源码部署需安装 FFmpeg；Docker 用户请重建镜像。仅更新 Python 源码不会为旧容器安装系统依赖。
-
-Extension 1.0.3 requires a manual reload in every browser profile. Update checks are read-only; confirm upgrades explicitly. Rebuild Docker images for FFmpeg thumbnail support.
-
-
 ## 🌟 核心特性
 
 - 💬 **标准对话接口（Chat Completions、Responses & Anthropic Messages API）**
@@ -381,7 +274,6 @@ Extension 1.0.3 requires a manual reload in every browser profile. Update checks
 > [下载扩展 1.0.2](https://github.com/PLFENG/muse2api/releases/download/v1.6.6/muse2api-chrome-extension-v1.6.6.zip)。只有 hatch_sess 是导入必要项；hatch_vml 和 hatch_gw 缺失不能据此判定未登录。重新导入后再点击账号“测试”。
 >
 > **Manual extension upgrade required:** extension 1.0.2+ / userscript 1.1.2+. A server update does not upgrade unpacked extensions. Replace files in the original folder and click Reload, separately for every browser profile.
-
 
 ### 方式 A：Chrome / Edge 扩展
 项目内置了专用 Chrome 导号扩展（目录位于 `extension/`），告别复杂的 F12 Cookie 提取：
@@ -801,7 +693,6 @@ python3 tools/build_admin.py --check
 
 本项目基于 [MIT License](LICENSE) 开源发布。
 
-
 ## 媒体选择回归测试
 
 修复上传参考图被误判为生成结果、下载过程被页面其他媒体覆盖的问题。
@@ -815,64 +706,3 @@ python tests/test_media_selection.py
 如浏览器不在 PATH，可设置 `MUSE2API_CHROMIUM` 为可执行文件路径。
 覆盖上传预览排除、结果去重、历史附件排除、精确来源下载、视频来源保持、
 禁止全局下载回退，以及参考图读取失败时中止。最终图片编辑效果仍需通过真实接口验收。
-
-
-## v1.5.2：反向代理/CDN 后的长耗时生图
-
-同步 OpenAI 图片接口仍保留兼容，但 CDN/客户端可能在生成结束前截断长请求。
-生产客户端应使用短提交 + 轮询，而不是延长 HTTP 超时后重复生成：
-
-1. `POST /v1/images/tasks`：JSON 与 `/v1/images/generations` 相同，可用 `reference_image` 传入单张参考图，或用 `images` 数组传入多张参考图；建议添加稳定的 `Idempotency-Key` 请求头。
-2. 接收 HTTP 202 和 `id`，每 3 秒调用 `GET /v1/images/tasks/{id}`。
-3. `status=completed` 时读取 `url` 或 `data[0]`；`status=failed` 时显示 `error`。查询失败只重试查询，不要重新 POST 生图。
-4. 相同幂等键及相同输入返回原任务；同键不同输入返回 409；队列满返回 429。一个进程共享一个浏览器，最多接收 8 个未结束图片任务。
-
-原 `/v1/images/generations` JSON 和 `/v1/images/edits` JSON/multipart 也可传 `async=true`，切换到同一异步处理。默认同步行为不变。
-`timeout` 为排队及生成等待预算（1–600 秒），浏览器初始化与取回另有各自超时；客户端应继续轮询任务终态。
-任务元数据持久化；进程重启时尚未完成的图片任务标记失败，不会悄悄再次生成。
-管理页图片接口测试也已改为任务轮询。
-
-回归检查（不消耗真实生成额度）：
-
-```bash
-python tests/test_async_images.py
-python tests/test_vm_wait.py engine.py --assert
-```
-
-修复共享浏览器异常处理在解锁后重置其他任务的竞争；不再把页面侧栏残留的
-`Connecting...` / `Still sending` 文本当作当前生图在 16 秒内失败的证据。
-
-
-## v1.5.3：账号状态异常与自建实例排查
-
-保活请求来自**部署服务器的出口**，并非导出 Cookie 的浏览器。作者服务器可用，不能证明另一台服务器的网络、地区、代理配置或同一账号会话也正常。
-
-- `/api/session HTTP 401`：上游拒绝认证。先确认该账号能在 muse.ai 官网登录，再重新导入 Cookie。
-- `HTTP 403`：访问被拒绝，可能涉及账号权限、服务器出口或地区/访问限制；**不等同于 Cookie 过期**。检查完整错误和部署网络，不要反复盲目重导。
-- `HTTP 429`、`5xx`、超时、非 JSON 或未返回 `assigned`：本次保活未确认，不再假报成功或覆盖上次已确认的账号状态；备注显示诊断。原状态为“未检测”或“异常”时也不会被强行改成“可用”。
-- 浏览器页面加载超时也不再直接当成认证失效；只有明确认证失败才标记账号异常。
-- “可用”是最近一次已确认结果，不保证本次网络可达；“剩余有效期”是 Cookie 时间/估算值，不是服务端会话有效的证明。成功检测不再凭空延长 48 小时，续期以实际返回的 Cookie 为准。
-
-更新到 v1.5.3 并重启服务后，点击账号“测试”重新确认。旧版已写入的异常不会被无条件洗成正常。鼠标悬停备注可查看完整错误；反馈请提供 HTTP 状态、版本与部署环境，**不要公开 Cookie、API Key 或带 key 的管理页链接**。
-
-裸机 Git 部署：`git pull --ff-only` 后重启对应服务；Docker Compose：`git pull --ff-only && docker compose up -d --build`。请先保存本地自定义修改，保留 `.env` 与 `data/`。
-
-不使用真实账号、不消耗生成额度的回归测试：
-
-```bash
-python tests/test_session_health.py
-```
-# MUSE2API 1.6.1
-
-## 更新说明（2026-10-13）
-
-- 修复多账号额度查询串读：额度查询绑定对应账号的浏览器页面，避免不同账号之间显示错误余额和用量。
-- 额度读取失败或未读到有效数据时保留旧缓存，并明确报告读取失败，避免将无效结果当成实时额度。
-- 修复保活成功误报：区分唤醒请求已接受与 VM 已运行，只有复核状态为 RUNNING 才报告唤醒成功。
-- 管理页显示额度查询时间和过期提示；账号测试分别反馈会话有效性与额度读取状态。
-- 新增离线回归测试，覆盖账号额度隔离及 VM 唤醒状态确认。
-
-参考素材校验说明：视频必须含有可解析且不超过 120 秒的时长信息（MP4/MOV/3GP/WebM）；
-缺失或损坏的时长信息会被拒绝。PDF 页数、文档解析和账号权限仍由 Muse 上游校验，
-本项目的附件确认只表示文件进入输入区，不保证上游能够读取每一种文件。
-Chromium 与服务必须能访问同一份素材文件；临时素材位于浏览器 profile 目录并在任务结束后清理。
