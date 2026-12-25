@@ -1,9 +1,11 @@
 # Muse2API Studio · Flow Canvas v2（创作画布）设计规范
 
-> 版本：**v2.4.4** · 2026-12-25（v2 从 0 重写于 2026-12-24；v2.1 修复输出预览缺失与图生图参数不生效；v2.2 图片输出分辨率改为可按像素设置；v2.3 画布缩放发虚修复 + 文生图/图生图批量生成；v2.4 批量参考图保真修复 + 画布视频生视频；v2.4.1 新增「视频素材」输入节点；v2.4.2 曾误移除画布「结尾续拍」；v2.4.3 已恢复并保留编辑原片/结尾续拍双模式；v2.4.4 修复视频生视频漏发参考图，支持参考图+参考视频混合送入）
+> 版本：**v2.5.0** · 2026-12-25（v2 从 0 重写于 2026-12-24；v2.1 修复输出预览缺失与图生图参数不生效；v2.2 图片输出分辨率改为可按像素设置；v2.3 画布缩放发虚修复 + 文生图/图生图批量生成；v2.4 批量参考图保真修复 + 画布视频生视频；v2.4.1 新增「视频素材」输入节点；v2.4.2 曾误移除画布「结尾续拍」；v2.4.3 已恢复并保留编辑原片/结尾续拍双模式；v2.4.4 修复视频生视频漏发参考图，支持参考图+参考视频混合送入；v2.5.0 视频生成新增「全能参考」：可一次上传多张参考图+多段参考视频，按 @ImageN/@VideoN 自由引用创作新视频）
 > 状态：**PASS**（实现已落盘，类型检查 / 构建 / 后端真实 ffmpeg 后处理测试 / 真实 Electron 端到端 / 重新打包 / 打包版实测全部通过）
 >
-> **v2.4.4 当前版本修复（2026-12-25）**：用户截图显示视频生视频已把「图片素材」接到橙色参考图端口、把「视频素材」接到紫色参考视频端口，也选了结尾续拍，但生成时图片没有生效。根因是 `runVideo` 在 video 模式只收 `videos[]`，从未解析已接线的 `inputs.image` 或本地上传 `draftImage`，请求体没有 `images`；节点模板也只在图生视频模式渲染参考图，视频生视频下隐藏了它，所以是“线接通了但图被静默丢掉”。v2.4.4 在编辑原片/结尾续拍两种方式都把可选参考图随 `videos[]` 一起送入 `images[]`，节点内新增紧凑「参考图（可选）」区域显示绑定来源/本地预览；后端 `video_reference_order` 在 edit 与 extend 都把参考视频排第 1 个附件，混合 image+video 的提示词追加【混合参考要求】让模型实际使用参考图。详见 §5.7-E；E2E v12：26 PASS、renderer errors none、20 张截图；重新打包 exe 冒烟通过，见 §9.0-v2.4.4。
+> **v2.4.4 历史修复（2026-12-25，仍保留）**：用户截图显示视频生视频已把「图片素材」接到橙色参考图端口、把「视频素材」接到紫色参考视频端口，也选了结尾续拍，但生成时图片没有生效。根因是 `runVideo` 在 video 模式只收 `videos[]`，从未解析已接线的 `inputs.image` 或本地上传 `draftImage`，请求体没有 `images`；节点模板也只在图生视频模式渲染参考图，视频生视频下隐藏了它，所以是“线接通了但图被静默丢掉”。v2.4.4 在编辑原片/结尾续拍两种方式都把可选参考图随 `videos[]` 一起送入 `images[]`，节点内新增紧凑「参考图（可选）」区域显示绑定来源/本地预览；后端 `video_reference_order` 在 edit 与 extend 都把参考视频排第 1 个附件，混合 image+video 的提示词追加【混合参考要求】让模型实际使用参考图。详见 §5.7-E；E2E v12：26 PASS、renderer errors none、20 张截图；重新打包 exe 冒烟通过，见 §9.0-v2.4.4。
+>
+> **v2.5.0 当前版本新增（2026-12-25）· 视频生成「全能参考」**：协议上原生 `/v1/videos` 已支持一次上传多份图片/视频/音频/文档并用 @ 指代，但旧画布每种素材只能接/传 1 个，且只有编辑或续拍视频的语义。v2.5.0 后端新增 `video_mode:"reference"`（别名 `omni`/`universal`/`全能参考`/`参考生成`），零素材 400、保持附件顺序、系统提示明确“全新创作、素材非底片、全部按 @ 实际使用”；画布视频节点新增第四标签「全能参考」，端口图/视频自动成 `@Image1/@Video1` 并排在本地素材之前，节点内可一次多选多张图/多段视频，缩略卡片带可点击的 `@ImageN/@VideoN` 标签插入提示词，可移除重排、计数上限 10；请求 `images[] + videos[] + video_mode:"reference" + duration + size`。真实 E2E v13 **28 PASS/21 截图**，打包完整性/真实 exe 冒烟通过；真实付费一次 **2 图+1 视频→全新 8.00 秒 1280×720 成片**，@Image1 商品与 @Image2/@Video1 暖橙双杯场景均实际入镜，详见 §5.8、§9.0-v2.5.0 与 [`OMNI_REFERENCE_PROTOCOL.md`](OMNI_REFERENCE_PROTOCOL.md)。
 >
 > **v2.4.3 历史增补（2026-12-25，双模式仍保留）**：撤销 v2.4.2 的误移除，**完整恢复「结尾续拍」**，视频生视频保留编辑/续拍双模式，详见 §5.7-D。节点重新有 `videoAction:"edit"|"extend"`（默认 edit），画布恢复 `video-action-edit`「编辑原片 · 不续拍」/ `video-action-extend`「结尾续拍 · 往下接」切换，`runVideo` 按选择发送 `video_mode:'edit'` 或 `'extend'`。为不再混淆两种时长，界面说明明确写出：编辑原片时**时长=最终成片时长**；结尾续拍时**所选时长是新增续拍时长，最终成片=原片+续拍**（参考 5 秒 + 续拍 5 秒 → 实测 10 秒；参考 15 秒 + 续拍 15 秒预计约 30 秒，以实际上游结果为准）。原后端 edit/extend 协议一直未改。E2E v11：26 PASS、renderer errors none、20 张截图；重新打包的 v2.4.3 exe 冒烟通过，见 §9.0-v2.4.3。
 >
@@ -118,7 +120,7 @@
 
 ## 4. 节点类型与端口契约
 
-六种类型、三类可运行生成节点与一个终端预览节点，全部由一个纯数据模型声明：
+七种类型、三类可运行生成节点与一个终端预览节点，全部由一个纯数据模型声明：
 
 | 类型 id | 中文 / 英文标签 | 输入端口 | 输出端口 | 节点内配置 | 可运行 |
 |---|---|---|---|---|---|
@@ -126,7 +128,7 @@
 | `asset` | 图片素材 `IMAGE IN` | 无 | `image` 图像输出 | 点击/拖入本地图片，转 data URL 存内存 | 否（有图即输出） |
 | `chat` | 对话模型 `CHAT` | `text` 文本输入（可选，绑定上游） | `text` 文本输出 | 模型 `muse-spark`、SSE 流式开关、折叠的角色提示词、多轮输入草稿、气泡历史、发送/停止 | 是 |
 | `image` | 图像生成 `IMAGE` | `text` 提示词输入（可选）、`image` 参考图输入（可选） | `image` 图像输出 | 模式「文生图 / 图像编辑」、模型 `muse-image-2.0 · 网页自动路由`（后端 `muse-image` 与 `muse-image-2.0` 是同一网页通道的别名，界面只展示一个真实有效的选项，旧存档自动归一）、画幅比例（编辑为保持参考图尺寸 + 五固定比例）、提示词草稿、本地上传参考图、**纯净输出开关**（编辑模式）、生成按钮 | 是 |
-| `video` | 视频生成 `VIDEO` | `text` 运动提示输入（可选）、`image` 起始首帧输入（可选） | `video` 视频输出（v2.1 新增，紫色） | 模式「文生视频 / 图生视频」、模型 `muse-video-2.0` 或 `muse-video`、画幅比例、时长 4/6/8/10/15/20/30 秒、运动描述、本地上传首帧、生成按钮 | 是 |
+| `video` | 视频生成 `VIDEO` | `text` 提示词输入（可选）、`image` 参考图/首帧输入（可选）、`video` 参考视频输入（可选）；各输入仍最多一条边（v2.4.1 加入紫色视频端口） | `video` 视频输出（v2.1 新增，紫色） | 四种方式：文生视频 / 图生视频（首帧）/ 视频生视频（`edit` 编辑原片、`extend` 结尾续拍）/ **全能参考（v2.5.0，`omni`）**；模型 `muse-video-2.0` 默认或 `muse-video`；时长 4/6/8/10/15/20/30 秒；文生/图生/全能参考可选六档画幅，视频生视频跟随原片。全能参考：端口接入的图/视频自动编号 `@Image1`/`@Video1`，节点内可多选上传多张图、多段视频，卡片显示缩略图/名称/大小/可点击 @ 标签，移除自动重排，合计最多 10 个；本地字节进 IndexedDB，自动保存只留 `omniRefIds`；结果卡显示模式/耗时/大小；生成按钮 | 是 |
 | `preview` | 输出预览 `PREVIEW`（v2.1 新增） | `text` 文本输入、`image` 图像输入、`video` 视频输入（均可选、可同时接） | 无（终端节点） | 无需配置、没有运行按钮：纯文本即时镜像（预填文本/提示词或对话成功回复），图像显示上游素材或生成图，视频显示上游成片播放器；上游运行中/失败/未产出分别显示等待/错误/空态说明 | 否 |
 
 **端口位置不是硬编码像素表**：`CanvasNodeView` 按 `PORTS[type].inputs/outputs` 顺序渲染端口按钮，`top` 由序号计算；位置登记采用带方向的全局键。每个端口还显示语义标签（如「提示词输入 ← 文本提示」「起始首帧输入 ← 图像生成」「未连接」），并带 `data-port-key`，既是可访问名称也是 E2E 几何断言依据。
@@ -338,6 +340,32 @@
 
 **边界**：请求侧“图片未发送”的根因已由代码、单测、真实 `/v1/videos` 路由、真实 Electron E2E、重新打包 exe 冒烟与一次真实付费混合续拍六层确认。真实付费仅测了这一组「商品参考图 + 5 秒参考视频 → extend」案例，模型对其他人像/商品/复杂提示的服从度、标签小字逐字准确性不保证；**本次混合续拍界面所选 5 秒，成片为 5.00 秒，并未出现纯视频续拍曾见的 5+5→10 秒叠加**，说明混合参考时上游时长行为可能与纯视频续拍不同，成片时长以实际上游返回为准，前端仍提交所选 duration。未再付费实测 edit 混合模式（由同一路由与提示词测试覆盖）。
 
+### 5.8 视频生成「全能参考」（v2.5.0，2026-12-25）
+
+完整协议、API、数据流与边界见独立文档 [`OMNI_REFERENCE_PROTOCOL.md`](OMNI_REFERENCE_PROTOCOL.md)；这里是画布实现摘要。
+
+**P0 协议定位**：`VideoRequest` 的 `images/videos/audios/files` 原本就能合计带 10 个参考，引擎逐个挂载到上游并排除上传素材哈希；`build_video_prompt` 原本能写 `@Image1…/@Video1…` 对照。缺口是 (1) 无“全新创作、素材只作参考、不默认编辑/续拍”模式；(2) 画布每种素材只能一个，没有多选、编号、移除、草稿恢复。不是简单把已有视频按钮改个名字。
+
+**后端**（[`app.py`](../../app.py)）：
+- `_VIDEO_OMNI_REFERENCE_MODES = {"reference","omni","universal","全能参考","参考生成"}`；`is_video_omni_reference_mode` 统一识别（strip + lower）。`create_video` 在本机准备附件/入队前检查：模式为全能参考但无任何参考素材 → HTTP 400 `全能参考至少需要上传一个参考素材（参考图、参考视频、音频或文档）`。
+- `video_reference_order` 只对 edit/extend 等编辑模式视频优先；全能参考不改顺序。前端发送的图片先于视频，后端 `_video_references` 也按 `images → videos → audios → files` 汇总，因此附件编号稳定为：所有图 `@Image1..N`，所有视频 `@Video1..M`。
+- `build_video_prompt` 对全能参考特判：开头改为「基于本次上传的参考素材（N 张图片、M 段视频…）进行全能参考视频创作」+ 编号对照；**不走**普通单图的「第一帧参考图」、多图的「以第一张作为主要起始画面」、图生视频字样或固定首帧约束；`video_mode_instruction("reference", kinds)` 追加明确的创作任务说明（素材不是必须编辑/续拍的底片、不默认沿用原片时长或续拍、按用户 @ 实际调用全部附件、仅用本次附件、不返回素材本身）。图片+视频同时存在时**不追加**旧【混合参考要求】（那是 edit/extend 的视频为底片语义）。纯文生/普通多图/单视频 edit/extend 原行为不变。
+
+**模型与存储**（[`model.ts`](../../desktop/src/canvas/model.ts)、[`assets.ts`](../../desktop/src/canvas/assets.ts)）：
+- `VideoNode.mode` 增加 `'omni'`；`VideoResult.sourceMode` 增加 `'omni'`，结果卡注明「全能参考」。节点运行时 `omniRefs?: RefAsset[]`（按上传顺序，可混合本地图片/视频），自动保存安全字段 `omniRefIds?: string[]`。
+- `serializeNodes` 在运行时数组非空时剥离字节、只写 id；`nodesForExport` 剥离 `omniRefs/omniRefIds`；`normalizeGraphData` 只接受 `image/*` 或合法 `video/(mp4|quicktime|webm|3gpp);base64,` 的 data URL，逐项限长、去重、最多 10 个，缺失的运行时数组由 id 回填。旧存档没有新字段自动按空处理。
+- IndexedDB `muse2api_canvas_video_drafts/clips` 新增通用图片/视频缓存读取（`cacheReferenceAsset` / `readCachedReferenceAsset` / `removeCachedReferenceAsset`），保持原视频接口兼容。应用启动 hydrated 时 `prune` 同时保留 `draftVideoId`、`omniRefs`、`omniRefIds`，不让本地参考被视频草稿清理误删；读取时验证 data URL 类型前缀与最大长度。
+
+**画布运行**（[`CanvasPage.tsx`](../../desktop/src/pages/CanvasPage.tsx)）：
+- `addOmniRefs(nodeId, files, kind)`：真实隐藏 `multiple` 文件输入一次可交多个文件；逐个 `readImageAsset` / `readVideoAsset`（格式、非空、单文件 ≤40 MiB），视频 MIME 规范化；总计含已连接端口不超过 10；本地累计不超 100 MiB；缓存成功与否给出可见提示，缓存失败仍可本次运行。处理成功后一次性更新 `omniRefs/omniRefIds`，进撤销栈和自动保存。
+- `runVideo` 的 `fromOmni` 分支：先检查 `omniRefIds` 中是否有尚未从缓存回填的缺失项；若橙色端口已接先 `resolveReference` 取上游图，紫色端口已接先 `resolveVideoReference` 取上游视频（上游未就绪则明确阻止）；再按托盘顺序把本地 `data:image/*` 放入 `images[]`、`data:video/*` 放入 `videos[]`。零素材阻止；图+视频总数>10 或本地字节>100 MiB 阻止；错误显示在节点红框且不发请求。这些校验与后端独立双重执行。
+- 请求：`POST /v1/videos {model, prompt, duration:Number, size, video_mode:'reference', images?:string[], videos?:string[]}`；只传一类时省略另一数组。运行中提示「全能参考」/「正在提交全能参考任务…」，完成标「全能参考生成完成」。不发送 `edit/extend`，不探原片时长，不把 `size` 设 `auto`。轮询、媒体库刷新、成片输出与其它模式共用。成功条件只表示上游回传成片，实际素材采用以样片为准。
+
+**界面**（[`CanvasNode.tsx`](../../desktop/src/canvas/CanvasNode.tsx)、[`canvas.css`](../../desktop/src/styles/canvas.css)）：
+- 第四 tab `video-mode-reference`「全能参考」（`Layers` 图标）；切到 omni 时若 `size` 原为 `auto` 选回 `16:9`，其他既有草稿保留。运行时禁用切换/增删。空闲状态「就绪 · 全能参考」，按钮「全能参考生成」，空态标题「准备全能参考创作」。
+- `OmniReferenceTray`（`omni-reference-tray`）：头部计数 `已选 总数/10 · 图片 N · 视频 M`；绑定端口用紧凑行 `omni-bound-image` / `omni-bound-video` 显示 `@Image1`/`@Video1`、来源节点、已接入或等待上游；本地素材用三列网格 `.c-omni-grid` 缩略卡，橙色图 `@ImageN`、紫色视频 `@VideoN`，各带 × 移除 `omni-remove-image-N`/`omni-remove-video-N`、文件名、大小。空态 `omni-empty` 说明可一次多选或从端口接入；缺缓存 `omni-missing-warning`（或运行前红框）；两个添加按钮 `omni-add-images`/`omni-add-videos` 带加载旋转态，数量满 10 或另一类读取中禁用。
+- 缩略图上的 `@ImageN`/`@VideoN` 是按钮：点击把对应 token 追加到本地 `draftPrompt`（必要时补空格）；绑定上游文本时只读，标签禁用并提示在上游写。编号在 `OmniReferenceTray` 与 `runVideo` 使用同一规则：端口素材先占位，本地同类型顺延，删除后自动重排。说明 `video-omni-note` 明确「多张参考图 + 多段参考视频」、合计上限、标签可点、全新创作、时长画幅自选及实际时长以上游为准。截图 [`canvas-23-omni-reference-1440.png`](screenshots/canvas-23-omni-reference-1440.png)、[`packaged-04-canvas-omni-1440.png`](screenshots/packaged-04-canvas-omni-1440.png)。
+
 ## 6. 交互规范（可当用户手册）
 
 ### 6.1 鼠标 / 触控板
@@ -405,6 +433,7 @@
 
 - 存储键沿用 `muse2api_canvas_v1`，现在写入 `version: 2` 结构（`name / nodes / edges / groups`）；读取兼容 `version: 1`（无 groups/label/color）自动升级。
 - 450ms 防抖；保存中显示「保存中…」，成功「已自动保存」；配额不足等写入失败显示黄色「仅本次会话保存」并保留内存工作，不丢当前操作。
+- **全能参考多素材（v2.5.0）**：节点本地参考图/视频可能一次十份，自动保存不写 data URL，只把 `omniRefs` 映射为 `omniRefIds`；重载由 IndexedDB 回填并重建编号、缩略图、模式与成片。导出工作流剥离 `omniRefs/omniRefIds`；本地素材是草稿缓存，不等同媒体库永久资产。
 - 运行中的节点写档前归一为 `idle`，流式中的聊天消息标「上次运行未完成」，重载后不会卡在转圈。
 - 生成结果、聊天记录、上传资产 data URL 都在允许容量内随草稿恢复；E2E 实测重载后 4 节点 3 连线、自定义标题/颜色、分组、对话历史、生成图状态全部恢复。
 - 模板切换 / 导入会替换当前整图，先弹确认对话框说明影响；替换本身可撤销；已生成媒体仍在媒体库。
@@ -455,7 +484,22 @@
 
 ## 9. 验证与交付证据（均为本轮真实执行）
 
-### 9.0-v2.4.4 当前最终轮交付证据（2026-12-25，v2.4.4 混合参考修复）
+### 9.0-v2.5.0 当前最终轮交付证据（2026-12-25，v2.5.0 全能参考）
+
+| 检查 | 执行 | 结果 |
+|---|---|---|
+| 后端语法 / 全能参考回归 | `py_compile app.py`、`tests/test_video_omni_references.py` | exit 0；别名/顺序/提示词/空参考400全部 PASS：2图+2视频路由 `reference_images==[IMG1,IMG2,VID1,VID2]`；`api_prompt` 含全能参考、附件1/2为两张图、附件3/4为两段视频、不默认编辑续拍、无旧混合要求；2图+音频不强制首帧；2视频不出现edit/extend；零参考400 |
+| 后端旧回归 | `tests/test_muse_v2_models.py`、`test_reference_media.py`、`test_video_mixed_references.py` | 全部 exit 0；普通多图/首帧/视频 edit/extend 与混合参考要求保持原行为 |
+| 类型检查 / 构建 | `npm run typecheck`、`npm run build` | exit 0；dist `index-DcVoiyJa.js` 983,675 B、`index-BthEFG9g.css` 106,753 B、`index.html` 766 B |
+| 画布 E2E v13 | `node scripts/smoke-canvas.mjs` → [`evidence/canvas-e2e-v13.txt`](evidence/canvas-e2e-v13.txt) | **exit 0、28 PASS、21 张画布截图、renderer errors none、CANVAS E2E PASS**；新增全能参考：真实 Electron 里端口1图+1视频与本地多选2图+3视频→删1段重排，计数最终6/10；点@标签插入提示词；唯一请求 `images[3]+videos[3]`逐字节一致、`duration:10,size:16:9,video_mode:reference`；成片渲染；自动保存只留4个本地id、无字节；重载恢复模式/端口/本地素材（预览自然宽高>0）/编号/成片 |
+| 重新打包 / 一致性 | `npm run dist:dir` → [`evidence/package-v2.5.0-integrity.txt`](evidence/package-v2.5.0-integrity.txt) | **INTEGRITY PASS**；exe 251,267,072 B mtime 2026-12-25 17:42:54；asar JS `index-DcVoiyJa.js` 983,675 B sha256_16 `85b1c8a651572d75`、CSS `index-BthEFG9g.css` 106,753 B `0fc696234c771ada`、index.html 766 B 与 dist 一致；main/preload 与源码一致；包内 `app.py` 与源码一致且含全能参考模式/提示词标记；bundle含 `video-mode-reference`、`omni-reference-tray`、`omni-image-file-input`、`omni-video-file-input`、`omni-tag-image-`、`omni-ref-count`、`omni-bound-video`、`video-omni-note`、`omniRefIds`；CSS含 `.c-omni-*` |
+| 打包版冒烟 v13 | `node scripts/smoke-packaged.mjs` → [`evidence/packaged-smoke-v13.txt`](evidence/packaged-smoke-v13.txt) | 真实新 exe **exit 0、renderer errors none**；画布四标签最后一个 `video-mode-reference` 选中；全能参考托盘可见，默认流程绑定橙色上游图为 `@Image1` 等待态，计数 `已选 1/10 · 图片 1 · 视频 0`；两个添加按钮与 `multiple` 文件输入、运行按钮「全能参考生成」、状态「全能参考」、说明正确；切回视频生视频仍为结尾续拍/可选参考图；其他 IPC/白名单/缩放/节点库等 PASS；新增 [`packaged-04-canvas-omni-1440.png`](screenshots/packaged-04-canvas-omni-1440.png)，恢复原 `packaged-02` 双模式截图 |
+| **真实付费全能参考** | 运行中的 v2.5.0 后端 `POST /v1/videos`（一次真实账号调用；`video_mode:"reference"`, `duration:8`, `aspect_ratio:"16:9"`；`@Image1` 罐装商品 1280×1706 + `@Image2` 暖橙双杯 512×512 + `@Video1` 5.00s 橙底双杯参考 MP4） | `task_6f13e78a966d4a0db9e5` HTTP200 入队，**102.8s completed**，`error:null`，结果 `8a78e50ece084fe981b8d917a785c476.mp4` **5,611,084 B**，SHA-256 `34c1f8c057d2b88302e6935c1eefc197ed7549c49c7a9817a34ca9887f5884b9`；独立 ffmpeg：H.264 High **1280×720 / 24fps / 8.00 秒** + AAC LC 48kHz stereo；`api_prompt` 927字含参考素材2张图+1段视频、附件对照图1/图2/视频3、全能参考任务/非底片/全部实际参与、16:9、严格8秒。抽帧0.2/1.5/3.0/4.5/6.0/7.5s均见深色罐装商品（黑盖/深色罐身/白标签）从开场为左侧前景主角 + 暖橙背景/米色桌面 + 两只透明玻璃杯，缓慢推近重新构图。成片为新规格，不是返回方形5秒参考片或续拍13秒。[`真实任务JSON`](evidence/real-video-omni-reference-2026-12-25.json)、[`抽帧联系表`](evidence/real-video-omni-reference-artifacts/contact-sheet.png) |
+| 新实例运行 | 启动重新打包的 exe | 根进程 `Muse2API Studio.exe` PID 22328、后端 `pythonw.exe` PID 7644；`/healthz ok`、`/readyz {"status":"ready","accounts":2,"browser_running":true}`；本次真实付费成片已入媒体库 |
+
+> v2.5.0 边界：真实付费只做了这一组商品图+场景图+运镜参考视频的协调案例，结果明确证明两张图和参考视频都实际进入新成片、时长/画幅服从请求；其他人像换脸相似度、互相冲突的参考、多段视频同时指定不同运镜、文档/音频参与、4–30秒全范围及极小文字逐字还原未逐项付费验证。本地托盘只支持图片/视频，音频/文档仍为 API 级能力；实际输出最终以上游为准。v2.4.4 历史边界保留在下方。
+
+### 9.0-v2.4.4 历史轮次交付证据（2026-12-25，v2.4.4 混合参考修复；后续由 v2.5.0 扩展全能参考）
 
 | 检查 | 执行 | 结果 |
 |---|---|---|

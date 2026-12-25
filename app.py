@@ -1715,9 +1715,17 @@ def default_video_timeout(duration: int | None, configured_timeout: int | None =
 
 def video_mode_instruction(mode: str | None, kinds: list[str]) -> str:
     """有参考视频时说明它的用途。官方指南：编辑要写明 Edit @Video1, do not continue it，否则常被当成续拍。"""
+    m = (mode or "").strip().lower()
+    if m in _VIDEO_OMNI_REFERENCE_MODES:
+        if not kinds:
+            return ""
+        return ("这是全能参考视频创作任务：本次上传的参考图、参考视频、音频或文档都是可按用户提示自由调用的创作素材，"
+                "不是必须直接编辑或续拍的底片，也不要默认沿用任何参考视频的原片时长或擅自续拍；"
+                "请按用户提示分别调用 @Image1 / @Video1 / @Audio1 等指定素材（例如主体、人物、服装、商品、场景、构图、"
+                "风格、动作、运镜、节奏、音频等），本次上传的所有素材都要实际参与，不得忽略、丢弃或只当作文字描述；"
+                "仅使用本次上传的附件，严禁使用历史素材；除非用户明确要求，不要把参考素材原样当成本次成片返回")
     if "video" not in kinds:
         return ""
-    m = (mode or "").strip().lower()
     if m in ("edit", "restyle", "编辑"):
         return ("这是视频编辑任务：直接编辑 @Video1（[视频1]），不要接着它往下拍（Edit @Video1, do not continue it）；"
                 "按下面的要求修改，场景、动作、镜头运动和节奏跟随 @Video1")
@@ -1734,6 +1742,12 @@ def videos_first(refs: list[str], kinds: list[str]) -> tuple[list[str], list[str
 
 
 _VIDEO_REFERENCE_FIRST_MODES = frozenset({"edit", "restyle", "编辑", "extend", "continue", "续拍", "延长"})
+_VIDEO_OMNI_REFERENCE_MODES = frozenset({"reference", "omni", "universal", "全能参考", "参考生成"})
+
+
+def is_video_omni_reference_mode(mode: str | None) -> bool:
+    """全能参考：可混合上传参考图/参考视频/音频/文档，按用户提示自由引用并创作新视频，不默认改写或续拍原视频。"""
+    return (mode or "").strip().lower() in _VIDEO_OMNI_REFERENCE_MODES
 
 
 def video_reference_order(mode: str | None, refs: list[str], kinds: list[str]) -> tuple[list[str], list[str]]:
@@ -1741,7 +1755,7 @@ def video_reference_order(mode: str | None, refs: list[str], kinds: list[str]) -
 
     同时上传参考视频与参考图时，muse.ai 会把第一个附件当作底片 / 起始画面：
     编辑与续拍都必须以参考视频为底片，参考图只作为附加的主体、人物、商品或风格参考，
-    不能因为 images 先到就让图片顶替参考视频成为首帧。其他模式保持调用方传入顺序。
+    不能因为 images 先到就让图片顶替参考视频成为首帧。全能参考与其他模式保持调用方传入顺序。
     """
     if (mode or "").strip().lower() in _VIDEO_REFERENCE_FIRST_MODES:
         return videos_first(refs, kinds)
@@ -1782,7 +1796,15 @@ def build_video_prompt(r: VideoRequest, kinds: list[str] | None = None) -> str:
     refs = _video_references(r)
     has_ref = bool(refs)
     kinds = kinds or ["image"] * len(refs)
-    if any(k != "image" for k in kinds):
+    omni_reference = is_video_omni_reference_mode(r.video_mode)
+    if omni_reference and has_ref:
+        # 全能参考不套用「单图固定作首帧」「第一张起始画面」或「视频一定是底片」的默认假设：
+        # 每张图/每段视频/音频都由用户提示中的 @ 名称决定用途，模型必须把它们作为创作素材实际使用。
+        reference_instruction = (
+            f"基于我本次上传的参考素材（{_describe_kinds(kinds)}）进行全能参考视频创作"
+            f"（{_reference_legend(kinds)}；只使用本次上传的这些附件，严禁使用历史素材或其他会话素材；"
+            "各附件的用途以用户提示中的 @ 指定和下面的描述为准）")
+    elif any(k != "image" for k in kinds):
         # 不再默认「第一张图作起始画面」：实测会把模型拉回图片场景、忽略参考视频
         reference_instruction = (
             f"基于我本次上传的参考素材（{_describe_kinds(kinds)}）生成视频"
@@ -1805,7 +1827,7 @@ def build_video_prompt(r: VideoRequest, kinds: list[str] | None = None) -> str:
     mode_note = video_mode_instruction(r.video_mode, kinds)
     if mode_note:
         reference_instruction = f"{reference_instruction}；{mode_note}"
-    if "video" in kinds and "image" in kinds:
+    if "video" in kinds and "image" in kinds and not omni_reference:
         # 视频生视频同时带参考图：图片已随请求上传，提示词也必须明确要求模型把它纳入结果，
         # 否则模型容易只改/续拍视频而把同时上传的参考图当无关附件。具体用途仍以用户提示词为准。
         image_tags = "、".join(f"@Image{i}（[图{i}]）" for i in range(1, kinds.count("image") + 1))
@@ -2777,8 +2799,11 @@ async def create_video(req: VideoRequest, _=Depends(auth)):
             detail = "无可用渠道：暂无未冷却的可用视频账号，请稍后再试或导入新账号"
         raise HTTPException(503, detail=detail)
 
+    raw_refs = _video_references(req)
+    if is_video_omni_reference_mode(req.video_mode) and not raw_refs:
+        raise HTTPException(400, detail="全能参考至少需要上传一个参考素材（参考图、参考视频、音频或文档）")
     ref_images = await asyncio.to_thread(
-        _prepare_reference_images, _video_references(req))
+        _prepare_reference_images, raw_refs)
     kinds = _reference_kinds(ref_images)
     ref_images, kinds = video_reference_order(req.video_mode, ref_images, kinds)
 

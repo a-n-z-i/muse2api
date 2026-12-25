@@ -24,9 +24,12 @@ const fixtureImage = path.join(__dirname, 'fixtures', 'playground-ref.png');
 const genResultPng = path.join(__dirname, 'fixtures', 'canvas-result.png');
 const editResultPng = path.join(__dirname, 'fixtures', 'canvas-edit-result.png');
 const demoReel = path.join(desktopDir, 'public', 'demo', 'reel-1.mp4');
+const demoReel2 = path.join(desktopDir, 'public', 'demo', 'reel-2.mp4');
 const refB64 = fs.readFileSync(fixtureImage).toString('base64');
 const genB64 = fs.readFileSync(genResultPng).toString('base64');
 const editB64 = fs.readFileSync(editResultPng).toString('base64');
+const reel1B64 = fs.readFileSync(demoReel).toString('base64');
+const reel2B64 = fs.readFileSync(demoReel2).toString('base64');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const DEFAULT_PROMPT = '雨夜霓虹下的未来城市，一只戴着透明宇航头盔的橘猫漂浮在街角，镜头缓慢推近，电影感光影，细节丰富';
 const DEFAULT_DRAFT = '用三个镜头描述这只雨夜里的宇航橘猫。';
@@ -869,6 +872,94 @@ async function waitSaved(timeout = 6000) {
   assert((await node('video').locator('[data-testid="video-result-el"]').getAttribute('src')).includes('/v1/media/mock-video-edited.mp4'), 'video result behind the 视频素材 link was not restored');
   assert(await node('video').locator('[data-testid="video-image-ref-section"] [data-testid="bound-ref-preview"] img').count() === 1, 'local reference image preview inside the video node was not restored after reload');
   console.log('PASS: 视频素材节点 → 视频生成节点内再本地上传参考图 → 图片与视频同时以字节一致送入 /v1/videos edit（images[0]+videos[0]）→ 成片渲染；自动保存保留小参考图与 draftVideoId（不含 data:video），reload 后素材预览/参考图/连线/结果全恢复');
+
+  /* ========== 10d. v2.5.0 全能参考：多张参考图 + 多段参考视频（端口接入 + 本地上传多选 + @引用 + 持久化） ========== */
+  await applyTemplate('blank', '未命名画布');
+  assert(await page.locator('[data-testid="canvas-add-asset"]').count() === 1, 'node library is missing 图片素材');
+  await page.click('[data-testid="canvas-add-asset"]'); await sleep(750);
+  await page.click('[data-testid="canvas-add-videoAsset"]'); await sleep(750);
+  await page.click('[data-testid="canvas-add-video"]'); await sleep(950);
+  assert(await countNodes() === 3, 'omni setup should have 图片素材 + 视频素材 + 视频生成');
+  await page.click('[data-testid="canvas-fit"]'); await sleep(700);
+  await page.setInputFiles('[data-testid="asset-file-input"]', editResultPng);
+  await page.waitForSelector('[data-testid="asset-preview"] img', { timeout: 8000 });
+  await page.setInputFiles(`${nodeSel('videoAsset')} [data-testid="video-asset-file-input"]`, demoReel2);
+  await page.waitForFunction((sel) => { const v = document.querySelector(sel); return Boolean(v && /^data:video\/mp4;base64,/.test(v.getAttribute('src') || '') && v.readyState >= 1); }, `${nodeSel('videoAsset')} [data-testid="video-asset-preview-el"]`, { timeout: 15000 });
+  const omniNodeId = await attrOf('video', 'data-node-id');
+  await node('video').locator('[data-testid="video-mode-reference"]').click(); await sleep(450);
+  assert(await node('video').locator('[data-testid="video-mode-reference"]').getAttribute('aria-selected') === 'true', '全能参考 tab did not activate');
+  assert(await page.locator(`${nodeSel('video')} [data-testid^="video-mode-"]`).count() === 4, 'video node should now offer four tabs including 全能参考');
+  assert((await node('video').locator('[data-testid="run-video"]').innerText()).includes('全能参考生成'), 'run button should say 全能参考生成');
+  assert((await node('video').locator('[data-testid="node-status"]').innerText()).includes('全能参考'), 'idle status should say 全能参考');
+  assert(await node('video').locator('[data-testid="omni-empty"]').count() === 1 && (await node('video').locator('[data-testid="omni-ref-count"]').innerText()).includes('已选 0/10'), 'omni tray should start empty');
+  assert((await node('video').locator('[data-testid="video-omni-note"]').innerText()).includes('多张参考图 + 多段参考视频'), 'omni explanation note missing');
+  await node('video').locator('[data-testid="video-duration"]').selectOption('10'); await sleep(220);
+  assert(await node('video').locator('[data-testid="video-size"]').inputValue() === '16:9', 'omni mode should expose normal aspect ratio selection (default 16:9)');
+
+  // Bound orange 图片素材 → @Image1 and purple 视频素材 → @Video1 come first; local uploads follow them.
+  await dragLocators(node('asset').locator('.c-port[data-port-dir="out"][data-port-id="image"]'), node('video').locator('.c-port[data-port-dir="in"][data-port-id="image"]'));
+  await dragLocators(node('videoAsset').locator('.c-port[data-port-dir="out"][data-port-id="video"]'), node('video').locator('.c-port[data-port-dir="in"][data-port-id="video"]'));
+  assert(await page.locator(`[data-testid="canvas-edge"][data-edge-type="image"][data-to-node="${omniNodeId}"][data-to-port="image"]`).count() === 1 && await page.locator(`[data-testid="canvas-edge"][data-edge-type="video"][data-to-node="${omniNodeId}"][data-to-port="video"]`).count() === 1, 'omni bound image/video links missing');
+  await page.waitForSelector(`${nodeSel('video')} [data-testid="omni-bound-image"]`, { timeout: 8000 });
+  await page.waitForSelector(`${nodeSel('video')} [data-testid="omni-bound-video"]`, { timeout: 8000 });
+  assert((await node('video').locator('[data-testid="omni-bound-image"]').innerText()).includes('@Image1') && (await node('video').locator('[data-testid="omni-bound-video"]').innerText()).includes('@Video1'), 'bound ports should be numbered @Image1 / @Video1');
+  assert((await node('video').locator('[data-testid="omni-ref-count"]').innerText()).includes('已选 2/10 · 图片 1 · 视频 1'), 'bound-only omni count wrong');
+
+  // Multi-select local images (2) and videos (3, then remove the last one) through the real hidden file inputs.
+  await node('video').locator('[data-testid="omni-image-file-input"]').setInputFiles([fixtureImage, genResultPng]);
+  await page.waitForSelector(`${nodeSel('video')} [data-testid="omni-image-3"]`, { timeout: 15000 });
+  assert(await node('video').locator('[data-testid="omni-image-2"]').count() === 1 && (await node('video').locator('[data-testid="omni-tag-image-2"]').innerText()).trim() === '@Image2' && (await node('video').locator('[data-testid="omni-tag-image-3"]').innerText()).trim() === '@Image3', 'local images should be numbered @Image2/@Image3 after bound @Image1');
+  assert((await node('video').locator('[data-testid="omni-ref-count"]').innerText()).includes('已选 4/10 · 图片 3 · 视频 1'), 'omni count after adding two images wrong');
+  await node('video').locator('[data-testid="omni-video-file-input"]').setInputFiles([demoReel, demoReel2, demoReel]);
+  await page.waitForSelector(`${nodeSel('video')} [data-testid="omni-video-4"]`, { timeout: 20000 });
+  assert((await node('video').locator('[data-testid="omni-ref-count"]').innerText()).includes('已选 7/10 · 图片 3 · 视频 4'), 'omni count after adding three videos wrong');
+  assert((await node('video').locator('[data-testid="omni-tag-video-2"]').innerText()).trim() === '@Video2' && (await node('video').locator('[data-testid="omni-tag-video-4"]').innerText()).trim() === '@Video4', 'local videos should continue numbering after bound @Video1');
+  await node('video').locator('[data-testid="omni-remove-video-4"]').click(); await sleep(420);
+  assert(await node('video').locator('[data-testid="omni-video-4"]').count() === 0 && await node('video').locator('[data-testid="omni-tag-video-2"]').count() === 1 && await node('video').locator('[data-testid="omni-tag-video-3"]').count() === 1, 'removing one local video should keep the other two and renumber compactly');
+  assert((await node('video').locator('[data-testid="omni-ref-count"]').innerText()).includes('已选 6/10 · 图片 3 · 视频 3'), 'omni count after removing one video wrong');
+  // Clicking a thumbnail tag inserts its @ token into the local prompt.
+  await node('video').locator('[data-testid="omni-tag-image-2"]').click(); await node('video').locator('[data-testid="omni-tag-video-2"]').click(); await sleep(320);
+  const inserted = await node('video').locator('[data-testid="draft-prompt"]').inputValue();
+  assert(inserted.includes('@Image2') && inserted.includes('@Video2'), 'clicking omni tags should insert @Image2 and @Video2 into the prompt: ' + inserted);
+  const OMNI_PROMPT = '@Image1 的高光商品摆在 @Image2 与 @Image3 的场景中，@Video1 的主角按 @Video2 的动作与 @Video3 的运镜节奏演出一段全新的电影短片';
+  await node('video').locator('[data-testid="draft-prompt"]').fill(OMNI_PROMPT); await sleep(350);
+  const videosBeforeOmni = captured.videos.length;
+  await node('video').locator('[data-testid="run-video"]').click();
+  await waitStatus('video', 'running', 3000);
+  assert(await waitIdle('video') === 'success', 'omni reference video task failed');
+  assert(captured.videos.length === videosBeforeOmni + 1, 'omni reference did not POST /v1/videos exactly once');
+  const omniReq = captured.videos[captured.videos.length - 1];
+  const expectedOmniImages = [`data:image/png;base64,${editB64}`, `data:image/png;base64,${refB64}`, `data:image/png;base64,${genB64}`];
+  const expectedOmniVideos = [`data:video/mp4;base64,${reel2B64}`, `data:video/mp4;base64,${reel1B64}`, `data:video/mp4;base64,${reel2B64}`];
+  assert(omniReq.model === 'muse-video-2.0' && omniReq.prompt === OMNI_PROMPT && Number(omniReq.duration) === 10 && omniReq.size === '16:9' && omniReq.video_mode === 'reference', 'omni request envelope wrong: ' + JSON.stringify({ model: omniReq.model, duration: omniReq.duration, size: omniReq.size, video_mode: omniReq.video_mode, prompt: omniReq.prompt }));
+  assert(JSON.stringify(omniReq.images) === JSON.stringify(expectedOmniImages), 'omni request images[] should be [bound @Image1, local @Image2, local @Image3] byte-exact: got ' + JSON.stringify((omniReq.images || []).map((x) => String(x).slice(0, 30))));
+  assert(JSON.stringify(omniReq.videos) === JSON.stringify(expectedOmniVideos), 'omni request videos[] should be [bound @Video1, local @Video2, local @Video3] byte-exact: got ' + JSON.stringify((omniReq.videos || []).map((x) => String(x).slice(0, 30))));
+  const omniResultSrc = await node('video').locator('[data-testid="video-result-el"]').getAttribute('src');
+  assert(omniResultSrc.includes('/v1/media/mock-video.mp4'), 'omni result video missing: ' + omniResultSrc);
+  assert((await node('video').locator('.c-result-caption').innerText()).includes('全能参考'), 'omni result caption should say 全能参考');
+  await page.waitForFunction((id) => { try { const n = JSON.parse(localStorage.getItem('muse2api_canvas_v1')).nodes.find((x) => x.id === id); return n?.mode === 'omni' && n?.omniRefIds?.length === 4 && n?.run?.status === 'success'; } catch (_) { return false; } }, omniNodeId, { timeout: 10000 });
+  const rawOmniAutosave = await page.evaluate(() => localStorage.getItem('muse2api_canvas_v1'));
+  const savedOmniNode = JSON.parse(rawOmniAutosave).nodes.find((n) => n.id === omniNodeId);
+  const savedOmniText = JSON.stringify(savedOmniNode);
+  assert(Array.isArray(savedOmniNode.omniRefIds) && savedOmniNode.omniRefIds.length === 4 && !('omniRefs' in savedOmniNode) && !savedOmniText.includes('data:image') && !savedOmniText.includes('data:video'), 'omni autosave should keep only four ids, never inline image/video bytes');
+  await page.click('[data-testid="canvas-fit"]'); await sleep(650);
+  await shot('canvas-23-omni-reference-1440.png');
+  console.log('PASS: 全能参考 → bound 图片素材/视频素材 become @Image1/@Video1, local multi-select adds @Image2/@Image3 and @Video2/@Video3 (remove works), tag clicks insert tokens → one request carries images[3] + videos[3] byte-exact + duration 10 + size 16:9 + video_mode=reference → result renders, autosave keeps only 4 local ids');
+
+  await page.reload();
+  await page.waitForSelector('[data-testid="page-canvas"] [data-node-type="video"]', { timeout: 30000 });
+  await page.waitForSelector(`${nodeSel('video')} [data-testid="omni-image-3"]`, { timeout: 20000 });
+  await page.waitForSelector(`${nodeSel('video')} [data-testid="omni-video-3"]`, { timeout: 20000 });
+  await sleep(700);
+  assert(await node('video').locator('[data-testid="video-mode-reference"]').getAttribute('aria-selected') === 'true', 'omni mode was not restored after reload');
+  assert(await node('video').locator('[data-testid="omni-bound-image"]').count() === 1 && await node('video').locator('[data-testid="omni-bound-video"]').count() === 1, 'bound port references were not restored after reload');
+  assert(await node('video').locator('[data-testid="omni-video-4"]').count() === 0 && await node('video').locator('[data-testid="omni-video-2"]').count() === 1 && await node('video').locator('[data-testid="omni-video-3"]').count() === 1, 'local videos should restore from IndexedDB as two items after removed third stays gone');
+  assert((await node('video').locator('[data-testid="omni-ref-count"]').innerText()).includes('已选 6/10 · 图片 3 · 视频 3'), 'restored omni count wrong');
+  const restoredImgLoaded = await node('video').locator('[data-testid="omni-image-2"] img').evaluate((el) => Boolean(el.complete && el.naturalWidth > 0)).catch(() => false);
+  assert(restoredImgLoaded, 'restored local reference image preview did not load from IndexedDB');
+  assert((await node('video').locator('[data-testid="video-result-el"]').getAttribute('src')).includes('/v1/media/mock-video.mp4'), 'omni result was not restored after reload');
+  assert((await node('video').locator('.c-result-caption').innerText()).includes('全能参考'), 'restored omni result caption wrong');
+  console.log('PASS: reload restores 全能参考 mode, both bound ports, two local images + two local videos from IndexedDB, reference counter 6/10 and the omni result');
 
   /* ========== 11. responsive: 1221 boundary, 1120 folded rail, docked expand ========== */
   await applyTemplate('pipeline', '灵感流水线');

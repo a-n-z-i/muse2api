@@ -12,7 +12,10 @@ import { api, apiStream, desktop, isDemoMode, mediaUrl } from '../lib/bridge';
 import { createSseParser } from '../lib/sse';
 import { useNotify } from '../components/ToastProvider';
 import { ConfirmDialog } from '../components/ui';
-import { cacheVideoAsset, pruneCachedVideoAssets, readCachedVideoAsset, readImageAsset, readVideoAsset } from '../canvas/assets';
+import {
+  MAX_REFERENCE_IMAGES, MAX_REFERENCE_TOTAL_BYTES, cacheReferenceAsset, cacheVideoAsset, pruneCachedVideoAssets,
+  readCachedReferenceAsset, readCachedVideoAsset, readImageAsset, readVideoAsset,
+} from '../canvas/assets';
 import { CanvasNodeView, type NodeInputStates } from '../canvas/CanvasNode';
 import { CanvasGroupView } from '../canvas/CanvasGroup';
 import '../styles/canvas.css';
@@ -413,7 +416,40 @@ export function CanvasPage() {
     } catch (e) { notify('视频未载入', 'warning', (e as Error).message); return null; }
   }, [notify]);
 
-  // Local reference clips live in IndexedDB (too large for localStorage). Hydrate draftVideo back by its saved id.
+  /** 全能参考：一次可选多张图片或多个视频，逐个校验大小、缓存到 IndexedDB，并按选择顺序追加到节点。 */
+  const addOmniRefs = useCallback(async (nodeId: string, files: File[], kind: 'image' | 'video'): Promise<void> => {
+    const target = nodesRef.current.find((n) => n.id === nodeId);
+    if (!target || target.type !== 'video' || !files.length) return;
+    const boundCount = edgesRef.current.filter((e) => e.to.node === nodeId && (e.to.port === 'image' || e.to.port === 'video')).length;
+    const refs: RefAsset[] = [...(target.omniRefs || [])];
+    let totalBytes = refs.reduce((sum, r) => sum + (Number(r.size) || 0), 0);
+    let added = 0;
+    for (const file of files) {
+      if (refs.length + boundCount >= MAX_REFERENCE_IMAGES) {
+        notify('参考素材已达上限', 'warning', `包括端口接入的素材在内，每次最多 ${MAX_REFERENCE_IMAGES} 个；超出的文件未加入`);
+        break;
+      }
+      let asset: RefAsset;
+      try {
+        asset = kind === 'image' ? await readImageAsset(file) : await readVideoAsset(file);
+      } catch (e) {
+        notify(kind === 'image' ? '参考图未载入' : '参考视频未载入', 'warning', (e as Error).message);
+        continue;
+      }
+      if (totalBytes + asset.size > MAX_REFERENCE_TOTAL_BYTES) {
+        notify('参考素材超出总大小', 'warning', `「${asset.name}」未加入：所有参考素材合计不能超过 ${MAX_REFERENCE_TOTAL_BYTES / (1024 * 1024)} MiB`);
+        continue;
+      }
+      refs.push(asset);
+      totalBytes += asset.size;
+      added += 1;
+      const cached = await cacheReferenceAsset(asset);
+      if (!cached) notify('参考素材已加入', 'warning', `「${asset.name}」本次可直接使用，但本机草稿缓存写入失败，刷新画布后需要重新上传`);
+    }
+    if (added) updateNode(nodeId, { omniRefs: refs, omniRefIds: refs.map((r) => r.id) });
+  }, [notify, updateNode]);
+
+  // Local reference clips and 全能参考 assets live in IndexedDB (too large for localStorage). Hydrate them back by saved ids.
   useEffect(() => {
     let cancelled = false;
     const keep: string[] = [];
@@ -421,6 +457,10 @@ export function CanvasPage() {
       if (n.type !== 'video' && n.type !== 'videoAsset') continue;
       if (n.draftVideo?.id) keep.push(n.draftVideo.id);
       if (n.draftVideoId) keep.push(n.draftVideoId);
+      if (n.type === 'video') {
+        for (const r of n.omniRefs || []) keep.push(r.id);
+        for (const id of n.omniRefIds || []) keep.push(id);
+      }
     }
     void pruneCachedVideoAssets(keep);
     for (const pending of nodesRef.current) {
@@ -431,6 +471,25 @@ export function CanvasPage() {
         commitNodes((prev) => prev.map((n) => {
           if (n.id !== nodeId || (n.type !== 'video' && n.type !== 'videoAsset') || n.draftVideo?.dataUrl || n.draftVideoId !== key) return n;
           return asset ? { ...n, draftVideo: asset, draftVideoId: asset.id } : { ...n, draftVideoId: undefined };
+        }));
+      });
+    }
+    for (const pending of nodesRef.current) {
+      if (pending.type !== 'video') continue;
+      const wanted = Array.isArray(pending.omniRefIds) ? [...new Set(pending.omniRefIds)] : [];
+      if (!wanted.length) continue;
+      const have = new Set((pending.omniRefs || []).map((r) => r.id));
+      if (wanted.every((id) => have.has(id))) continue;
+      const nodeId = pending.id;
+      void Promise.all(wanted.map((id) => readCachedReferenceAsset(id))).then((rows) => {
+        if (cancelled) return;
+        commitNodes((prev) => prev.map((n) => {
+          if (n.id !== nodeId || n.type !== 'video') return n;
+          const currentIds = Array.isArray(n.omniRefIds) ? n.omniRefIds : [];
+          const merged = new Map((n.omniRefs || []).map((r) => [r.id, r]));
+          rows.forEach((row, i) => { const id = wanted[i]; if (row && currentIds.includes(id)) merged.set(id, row); });
+          const omniRefs = currentIds.map((id) => merged.get(id)).filter((r): r is RefAsset => Boolean(r));
+          return { ...n, omniRefs };
         }));
       });
     }
@@ -1153,10 +1212,11 @@ export function CanvasPage() {
     const mode = snapshot.mode;
     const fromImage = mode === 'image';
     const fromVideo = mode === 'video';
+    const fromOmni = mode === 'omni';
     // 视频生视频两种方式：edit 直接改写原片（时长=最终成片时长）；extend 从原片结尾续拍（成片=原片+新增）。
     const action: 'edit' | 'extend' = snapshot.videoAction === 'extend' ? 'extend' : 'edit';
-    const what = fromVideo ? (action === 'extend' ? '续拍要求' : '编辑要求') : fromImage ? '运动描述' : '视频提示词';
-    const failLabel = fromVideo ? (action === 'extend' ? '视频续拍失败' : '视频编辑失败') : fromImage ? '图生视频失败' : '视频生成失败';
+    const what = fromVideo ? (action === 'extend' ? '续拍要求' : '编辑要求') : fromImage ? '运动描述' : fromOmni ? '创作提示词' : '视频提示词';
+    const failLabel = fromVideo ? (action === 'extend' ? '视频续拍失败' : '视频编辑失败') : fromImage ? '图生视频失败' : fromOmni ? '全能参考生成失败' : '视频生成失败';
     let prompt = ''; let refs: string[] = []; let videos: string[] = [];
     try {
       prompt = resolvePromptText(snapshot, what);
@@ -1168,16 +1228,37 @@ export function CanvasPage() {
         const boundImage = edgesRef.current.some((e) => e.to.node === id && e.to.port === 'image');
         if (boundImage || snapshot.draftImage?.dataUrl) refs = [await resolveReference(snapshot, '参考图')];
       }
+      if (fromOmni) {
+        // 全能参考：橙色图片端口/紫色视频端口（若接线）排在前面，随后按节点内素材托盘的添加顺序依次送入。
+        const local = Array.isArray(snapshot.omniRefs) ? snapshot.omniRefs : [];
+        const wanted = Array.isArray(snapshot.omniRefIds) ? snapshot.omniRefIds : [];
+        const missing = wanted.filter((key) => !local.some((r) => r.id === key));
+        if (missing.length) throw new Error(`有 ${missing.length} 个本地参考素材尚未从本机缓存恢复，请稍候片刻重试，或移除后重新上传`);
+        const boundImage = edgesRef.current.some((e) => e.to.node === id && e.to.port === 'image');
+        const boundVideo = edgesRef.current.some((e) => e.to.node === id && e.to.port === 'video');
+        if (boundImage) refs.push(await resolveReference(snapshot, '参考图'));
+        if (boundVideo) videos.push(await resolveVideoReference(snapshot));
+        for (const r of local) {
+          if (/^data:image\//.test(r.dataUrl)) refs.push(r.dataUrl);
+          else if (/^data:video\//.test(r.dataUrl)) videos.push(r.dataUrl);
+        }
+        if (!refs.length && !videos.length) throw new Error('全能参考至少需要一张参考图或一段参考视频：请上传素材，或连接图片素材/视频素材后再运行');
+        if (refs.length + videos.length > MAX_REFERENCE_IMAGES) throw new Error(`全能参考素材合计最多 ${MAX_REFERENCE_IMAGES} 个（当前 ${refs.length} 张图 + ${videos.length} 段视频）；请断开多余端口或移除部分素材`);
+        const localBytes = local.reduce((sum, r) => sum + (Number(r.size) || 0), 0);
+        if (localBytes > MAX_REFERENCE_TOTAL_BYTES) throw new Error(`本地参考素材合计超过 ${MAX_REFERENCE_TOTAL_BYTES / (1024 * 1024)} MiB，请移除或压缩部分素材`);
+      }
     } catch (e) { markInvalid(id, (e as Error).message); return false; }
     markRunning(id, started, fromVideo
       ? (action === 'extend' ? '正在提交视频续拍任务…' : '正在提交视频编辑任务…')
-      : fromImage ? '正在提交图生视频任务…' : '正在创建视频任务…');
+      : fromImage ? '正在提交图生视频任务…' : fromOmni ? '正在提交全能参考任务…' : '正在创建视频任务…');
     try {
       const body: Record<string, unknown> = { model: snapshot.model, prompt, duration: Number(snapshot.duration) || 8 };
       // Video-to-video omits size so the output keeps the reference clip's own frame; edit/extend is explicit.
       if (!fromVideo && snapshot.size && snapshot.size !== 'auto') body.size = snapshot.size;
       if (refs.length) body.images = refs;
-      if (fromVideo) { body.videos = videos; body.video_mode = action; }
+      if (videos.length || fromVideo) body.videos = videos;
+      if (fromVideo) body.video_mode = action;
+      if (fromOmni) body.video_mode = 'reference';
       const created = await api<any>('/v1/videos', { method: 'POST', body, timeoutMs: 60000 });
       const taskId = String(created?.id || created?.task_id || '');
       if (!taskId) throw new Error('后端没有返回视频任务 ID');
@@ -1199,7 +1280,7 @@ export function CanvasPage() {
       const bytes = current?.result?.bytes || current?.bytes;
       if (!url) throw new Error('任务已完成，但没有返回视频地址');
       const elapsed = Math.max(1, Math.round((Date.now() - started) / 1000));
-      const doneLabel = fromVideo ? (action === 'extend' ? '视频续拍完成' : '视频编辑完成') : fromImage ? '图生视频完成' : '视频生成完成';
+      const doneLabel = fromVideo ? (action === 'extend' ? '视频续拍完成' : '视频编辑完成') : fromImage ? '图生视频完成' : fromOmni ? '全能参考生成完成' : '视频生成完成';
       const result: NonNullable<VideoNode['result']> = { url, bytes, taskId, elapsed, note: prompt, sourceMode: mode, ...(fromVideo ? { videoAction: action } : {}) };
       commitNodes((prev) => prev.map((n) => (n.id === id ? { ...n, result, run: { status: 'success', startedAt: started, elapsed, taskId, statusText: doneLabel } } : n)));
       qc.invalidateQueries({ queryKey: ['media'] }); qc.invalidateQueries({ queryKey: ['tasks'] }); qc.invalidateQueries({ queryKey: ['status'] });
@@ -1469,7 +1550,7 @@ export function CanvasPage() {
               <CanvasNodeView
                 key={node.id} node={node} nodes={nodes} inputs={inputStates[node.id] || {}} selected={selectedNodeIds.includes(node.id)} now={now} panOnly={spaceHeld || canvasMode === 'hand'}
                 onSelect={onSelectNode} onDragStart={startNodeDrag} onUpdate={updateNode} onDelete={deleteNode} onDuplicate={duplicateNodeById}
-                onRun={(id) => { void runNode(id); }} onStartConnect={startConnect} onPickFile={pickFile} onPickVideo={pickVideoFile}
+                onRun={(id) => { void runNode(id); }} onStartConnect={startConnect} onPickFile={pickFile} onPickVideo={pickVideoFile} onAddOmniRefs={addOmniRefs}
               />
             ))}
           </div>

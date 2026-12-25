@@ -61,8 +61,8 @@ export interface VideoResult {
   taskId?: string;
   elapsed?: number;
   note?: string;
-  /** Which video entry produced this clip; 'video' also records edit vs extend in videoAction. */
-  sourceMode?: 'text' | 'image' | 'video';
+  /** Which video entry produced this clip; 'video' also records edit vs extend, 'omni' is 全能参考. */
+  sourceMode?: 'text' | 'image' | 'video' | 'omni';
   videoAction?: 'edit' | 'extend';
 }
 
@@ -120,8 +120,8 @@ export interface ImageNode extends NodeBase {
 export interface VideoNode extends NodeBase {
   type: 'video';
   model: string;
-  /** text → 文生视频, image → 图生视频（首帧）, video → 视频生视频（编辑原片 / 结尾续拍）. */
-  mode: 'text' | 'image' | 'video';
+  /** text → 文生视频, image → 图生视频（首帧）, video → 视频生视频（编辑原片 / 结尾续拍）, omni → 全能参考（多图+多视频自由引用创作）. */
+  mode: 'text' | 'image' | 'video' | 'omni';
   /** Used only in video mode: edit rewrites the reference clip, extend continues from its last frame. */
   videoAction?: 'edit' | 'extend';
   size: string;
@@ -132,6 +132,10 @@ export interface VideoNode extends NodeBase {
   draftVideo?: RefAsset;
   /** Small autosave/export-safe pointer to the IndexedDB draft; hydrated back into draftVideo on load. */
   draftVideoId?: string;
+  /** 全能参考 local tray (runtime only): multiple local images and videos, ordered as uploaded. */
+  omniRefs?: RefAsset[];
+  /** Autosave-safe ids for omniRefs; bytes live in IndexedDB and are restored on load. */
+  omniRefIds?: string[];
   result?: VideoResult;
 }
 
@@ -225,7 +229,7 @@ export const NODE_META: Record<CanvasNodeType, { label: string; english: string;
   videoAsset: { label: '视频素材', english: 'VIDEO IN', family: 'input', blurb: '上传参考视频，输出视频', accent: '#b39bff', runnable: false },
   chat: { label: '对话模型', english: 'CHAT', family: 'model', blurb: '多轮流式对话，输出回答文本', accent: '#b39bff', runnable: true },
   image: { label: '图像生成', english: 'IMAGE', family: 'model', blurb: '文生图 / 图像编辑', accent: '#ff917d', runnable: true },
-  video: { label: '视频生成', english: 'VIDEO', family: 'model', blurb: '文生视频 / 图生视频 / 视频生视频', accent: '#48d9ad', runnable: true },
+  video: { label: '视频生成', english: 'VIDEO', family: 'model', blurb: '文生 / 图生 / 视频生视频 / 全能参考', accent: '#48d9ad', runnable: true },
   preview: { label: '输出预览', english: 'PREVIEW', family: 'output', blurb: '汇总文本 / 图像 / 视频成片', accent: '#8fb7ff', runnable: false },
 };
 
@@ -282,6 +286,8 @@ export const durationLabel = (v: string) => `${v} 秒`;
 export const ratioLabel = (v: string) => (v === 'auto' ? '自动跟随' : v);
 /** Video-to-video follows the reference clip's own frame and rhythm; only edit/extend choice is exposed. */
 export const VIDEO_V2V_RATIOS = ['auto'];
+/** Backend also caps all reference attachments at 10 per request; assets.ts mirrors the same guard. */
+export const OMNI_MAX_REFS = 10;
 
 /* Client mirror of app.py image_copy_intent(), used only for a live heads-up under the clean-output switch.
  * The backend remains authoritative and returns the effective policy on every task/receipt. */
@@ -541,11 +547,17 @@ export function serializeNodes(nodes: CanvasNode[]): CanvasNode[] {
       }
       out = idle;
     }
-    // A 5 MB reference clip becomes ~7 MB as a data URL, which would blow the localStorage autosave quota and
-    // silently lose the whole canvas. Keep the bytes in IndexedDB (assets.ts) and persist only the tiny id here.
-    if ((out.type === 'video' || out.type === 'videoAsset') && out.draftVideo?.dataUrl) {
-      const { draftVideo, ...rest } = out;
-      return { ...rest, draftVideoId: draftVideo.id } as VideoNode;
+    if (out.type === 'video' || out.type === 'videoAsset') {
+      // A 5 MB clip becomes ~7 MB as a data URL, which would blow localStorage quota. Same for many omni refs:
+      // keep every runtime byte in IndexedDB (assets.ts) and persist only the tiny ids in autosave.
+      if (out.type === 'video' && Array.isArray(out.omniRefs) && out.omniRefs.length) {
+        const { omniRefs, ...rest } = out;
+        out = { ...rest, omniRefIds: omniRefs.map((r) => r.id) } as VideoNode;
+      }
+      if (out.draftVideo?.dataUrl) {
+        const { draftVideo, ...rest } = out;
+        out = { ...rest, draftVideoId: draftVideo.id } as VideoNode;
+      }
     }
     return out;
   });
@@ -556,8 +568,8 @@ export function serializeNodes(nodes: CanvasNode[]): CanvasNode[] {
  *  「图片素材」node assets, selected models/ratios/durations, custom titles/colours and groups. */
 export function nodesForExport(nodes: CanvasNode[]): CanvasNode[] {
   return nodes.map((n) => {
-    const out = { ...n, run: freshRun() } as CanvasNode & { result?: unknown; draftImage?: unknown; draftVideo?: unknown; draftVideoId?: unknown };
-    delete out.result; delete out.draftImage; delete out.draftVideo; delete out.draftVideoId;
+    const out = { ...n, run: freshRun() } as CanvasNode & { result?: unknown; draftImage?: unknown; draftVideo?: unknown; draftVideoId?: unknown; omniRefs?: unknown; omniRefIds?: unknown };
+    delete out.result; delete out.draftImage; delete out.draftVideo; delete out.draftVideoId; delete out.omniRefs; delete out.omniRefIds;
     if (out.type === 'image') { delete out.results; delete out.activeResultIndex; delete out.batchFailures; }
     if (out.type === 'chat') { out.messages = []; out.systemOpen = false; }
     return out;
@@ -618,7 +630,7 @@ export function normalizeGraphData(data: any): GraphDoc | null {
       merged.stream = merged.stream !== false;
       merged.model = typeof merged.model === 'string' && merged.model ? merged.model : defaults.model;
     }
-    if (merged.type === 'image' || merged.type === 'video') {
+      if (merged.type === 'image' || merged.type === 'video') {
       if (typeof merged.draftPrompt !== 'string') merged.draftPrompt = '';
       if (merged.run.status !== 'success') {
         delete merged.result;
@@ -666,7 +678,7 @@ export function normalizeGraphData(data: any): GraphDoc | null {
       if (typeof merged.draftVideoId !== 'string' || !/^[A-Za-z0-9_-]{3,80}$/.test(merged.draftVideoId)) delete merged.draftVideoId;
     }
     if (merged.type === 'video') {
-      if (!['text', 'image', 'video'].includes(merged.mode)) merged.mode = 'text';
+      if (!['text', 'image', 'video', 'omni'].includes(merged.mode)) merged.mode = 'text';
       merged.videoAction = merged.videoAction === 'extend' ? 'extend' : 'edit';
       if (!VIDEO_MODELS.some((m) => m.value === merged.model)) merged.model = defaults.model;
       if (!VIDEO_IMAGE_RATIOS.includes(merged.size)) merged.size = defaults.size;
@@ -679,6 +691,24 @@ export function normalizeGraphData(data: any): GraphDoc | null {
         delete merged.draftVideo;
       }
       if (typeof merged.draftVideoId !== 'string' || !/^[A-Za-z0-9_-]{3,80}$/.test(merged.draftVideoId)) delete merged.draftVideoId;
+      // 全能参考多素材：运行时数组需逐项校验 MIME/size；自动保存只有 id 列表，由 IndexedDB 回填。
+      const omniRuntime: RefAsset[] = [];
+      if (Array.isArray(merged.omniRefs)) {
+        for (const raw of (merged.omniRefs as any[]).slice(0, OMNI_MAX_REFS)) {
+          if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !/^[A-Za-z0-9_-]{3,80}$/.test(raw.id) || typeof raw.dataUrl !== 'string') continue;
+          if (!/^data:(image\/|video\/(mp4|quicktime|webm|3gpp);base64,)/.test(raw.dataUrl) || raw.dataUrl.length > 60 * 1024 * 1024) continue;
+          if (omniRuntime.some((r) => r.id === raw.id)) continue;
+          omniRuntime.push({ id: raw.id, name: typeof raw.name === 'string' ? raw.name.slice(0, 160) : 'reference', size: Number(raw.size) || 0, mime: typeof raw.mime === 'string' ? raw.mime : '', dataUrl: raw.dataUrl });
+        }
+      }
+      const rawOmniIds = Array.isArray(merged.omniRefIds) ? merged.omniRefIds : [];
+      const omniIds: string[] = [];
+      for (const id of [...(omniRuntime.length ? omniRuntime.map((r) => r.id) : []), ...rawOmniIds]) {
+        if (typeof id === 'string' && /^[A-Za-z0-9_-]{3,80}$/.test(id) && !omniIds.includes(id)) omniIds.push(id);
+        if (omniIds.length >= OMNI_MAX_REFS) break;
+      }
+      if (omniRuntime.length) merged.omniRefs = omniRuntime; else delete merged.omniRefs;
+      if (omniIds.length) merged.omniRefIds = omniIds; else delete merged.omniRefIds;
     }
     nodes.push(merged);
   }

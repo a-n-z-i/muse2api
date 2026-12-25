@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import {
   AlertTriangle, CheckCircle2, Clapperboard, Copy, Eye, FileImage, Film, Image as ImageIcon, ImagePlus, LoaderCircle,
-  MessageSquareText, Play, SendHorizontal, Settings2, Sparkles, Trash2, Type, Upload, X,
+  Layers, MessageSquareText, Play, SendHorizontal, Settings2, Sparkles, Trash2, Type, Upload, X,
 } from 'lucide-react';
 import { formatBytes } from '../lib/format';
 import { mediaUrl } from '../lib/bridge';
@@ -9,7 +9,7 @@ import { ACCEPTED_IMAGE_TYPES, ACCEPTED_VIDEO_TYPES } from './assets';
 import {
   CHAT_MODELS, DEFAULT_IMAGE_RESOLUTION, IMAGE_BATCH_COUNTS, IMAGE_EDIT_SIZES, IMAGE_MODELS, IMAGE_RESOLUTIONS, IMAGE_SIZES, NODE_HEADER_H, NODE_META, NODE_WIDTH, PORTS, PORT_TYPE_LABEL, VIDEO_DURATIONS,
   fitImageResolution, imageCopyIntent, imageTargetSummary,
-  VIDEO_IMAGE_RATIOS, VIDEO_MODELS, VIDEO_RATIOS, VIDEO_V2V_RATIOS, durationLabel, ratioLabel, type CanvasNode, type CanvasNodeType, type ChatMessage,
+  OMNI_MAX_REFS, VIDEO_IMAGE_RATIOS, VIDEO_MODELS, VIDEO_RATIOS, VIDEO_V2V_RATIOS, durationLabel, ratioLabel, type CanvasNode, type CanvasNodeType, type ChatMessage,
   type ImageNode, type PromptNode, type AssetNode, type VideoAssetNode, type ChatNode, type VideoNode, type RefAsset, type RunStatus,
 } from './model';
 
@@ -41,6 +41,7 @@ interface Props {
   onStartConnect: (e: ReactPointerEvent, nodeId: string, portId: string, portType: string, direction: 'in' | 'out') => void;
   onPickFile: (file: File) => Promise<RefAsset | null>;
   onPickVideo: (file: File) => Promise<RefAsset | null>;
+  onAddOmniRefs: (nodeId: string, files: File[], kind: 'image' | 'video') => Promise<void>;
 }
 
 export function CanvasNodeView(props: Props) {
@@ -152,7 +153,7 @@ export function CanvasNodeView(props: Props) {
         {node.type === 'videoAsset' ? <VideoAssetBody node={node} onUpdate={onUpdate} onPickVideo={props.onPickVideo} /> : null}
         {node.type === 'chat' ? <ChatBody node={node} nodes={nodes} inputs={inputs} now={now} onUpdate={onUpdate} onRun={onRun} /> : null}
         {node.type === 'image' ? <ImageBody node={node} nodes={nodes} inputs={inputs} now={now} onUpdate={onUpdate} onRun={onRun} onPickFile={props.onPickFile} /> : null}
-        {node.type === 'video' ? <VideoBody node={node} nodes={nodes} inputs={inputs} now={now} onUpdate={onUpdate} onRun={onRun} onPickFile={props.onPickFile} onPickVideo={props.onPickVideo} /> : null}
+        {node.type === 'video' ? <VideoBody node={node} nodes={nodes} inputs={inputs} now={now} onUpdate={onUpdate} onRun={onRun} onPickFile={props.onPickFile} onPickVideo={props.onPickVideo} onAddOmniRefs={props.onAddOmniRefs} /> : null}
         {node.type === 'preview' ? <PreviewBody inputs={inputs} /> : null}
 
         {runnable && node.run.status === 'error' && node.run.error ? (
@@ -184,7 +185,7 @@ function StatusLine({ node, now }: { node: CanvasNode; now: number }) {
   let label = '就绪';
   if (node.type === 'chat') label = `就绪 · ${node.model}`;
   if (node.type === 'image') label = `就绪 · ${node.mode === 'edit' ? '图像编辑' : '文生图'}`;
-  if (node.type === 'video') label = `就绪 · ${node.mode === 'video' ? (node.videoAction === 'extend' ? '视频续拍' : '视频编辑') : node.mode === 'image' ? '图生视频' : '文生视频'}`;
+  if (node.type === 'video') label = `就绪 · ${node.mode === 'video' ? (node.videoAction === 'extend' ? '视频续拍' : '视频编辑') : node.mode === 'image' ? '图生视频' : node.mode === 'omni' ? '全能参考' : '文生视频'}`;
   return <div className="c-status-line idle" data-testid="node-status"><span className="c-status-dot" /><span>{label}</span></div>;
 }
 
@@ -194,7 +195,7 @@ function RunButton({ node, now, onRun }: { node: CanvasNode; now: number; onRun:
   const seconds = running ? Math.max(0, Math.floor((now - (node.run.startedAt || now)) / 1000)) : 0;
   const label = node.type === 'image'
     ? (running ? `MUSE 正在绘制… ${seconds}s` : node.mode === 'edit' ? '开始编辑图片' : '生成图片')
-    : (running ? `MUSE 正在渲染… ${seconds}s` : node.mode === 'video' ? (node.videoAction === 'extend' ? '续拍视频' : '编辑视频') : node.mode === 'image' ? '图生视频' : '生成视频');
+    : (running ? `MUSE 正在渲染… ${seconds}s` : node.mode === 'video' ? (node.videoAction === 'extend' ? '续拍视频' : '编辑视频') : node.mode === 'image' ? '图生视频' : node.mode === 'omni' ? '全能参考生成' : '生成视频');
   return (
     <button type="button" className="c-run-btn" onClick={(e) => { e.stopPropagation(); onRun(node.id); }} disabled={running}
       data-testid={`run-${node.type}`} onPointerDown={(e) => e.stopPropagation()}>
@@ -437,6 +438,113 @@ function RefVideoInput({ node, input, onUpdate, onPickVideo, label, onProbeDurat
   );
 }
 
+/* ------------------------------ v2.5.0 全能参考 multi-reference tray ------------------------------ */
+
+function OmniReferenceTray({ node, inputs, running, onUpdate, onAddOmniRefs }: {
+  node: VideoNode; inputs: NodeInputStates; running: boolean; onUpdate: Props['onUpdate']; onAddOmniRefs: Props['onAddOmniRefs'];
+}) {
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const [reading, setReading] = useState<'image' | 'video' | null>(null);
+  const refs = node.omniRefs || [];
+  const localImages = refs.filter((r) => /^data:image\//.test(r.dataUrl));
+  const localVideos = refs.filter((r) => /^data:video\//.test(r.dataUrl));
+  const boundImage = Boolean(inputs.image?.connected);
+  const boundVideo = Boolean(inputs.video?.connected);
+  const total = refs.length + (boundImage ? 1 : 0) + (boundVideo ? 1 : 0);
+  const wanted = node.omniRefIds || [];
+  const missing = wanted.filter((id) => !refs.some((r) => r.id === id)).length;
+  const busy = running || Boolean(reading);
+  const promptLocked = Boolean(inputs.text?.connected) || running;
+  const imageStart = boundImage ? 2 : 1;
+  const videoStart = boundVideo ? 2 : 1;
+  function insertToken(token: string) {
+    if (promptLocked) return;
+    const cur = node.draftPrompt || '';
+    const sep = cur && !/\s$/.test(cur) ? ' ' : '';
+    onUpdate(node.id, { draftPrompt: `${cur}${sep}${token} ` });
+  }
+  async function accept(kind: 'image' | 'video', files: FileList | File[] | null) {
+    if (busy || !files || !files.length) return;
+    setReading(kind);
+    try { await onAddOmniRefs(node.id, Array.from(files), kind); } finally { setReading(null); }
+  }
+  function removeLocal(id: string) {
+    if (running) return;
+    const left = refs.filter((r) => r.id !== id);
+    onUpdate(node.id, { omniRefs: left, omniRefIds: left.map((r) => r.id) });
+  }
+  const tokenTitle = promptLocked ? '提示词来自上游文本节点：请在上游文本里输入对应的 @ 名称' : '点击插入到创作提示词';
+  return (
+    <div className="c-omni-tray" data-testid="omni-reference-tray">
+      <div className="c-omni-head"><span>参考素材</span><span className="c-omni-count" data-testid="omni-ref-count">已选 {total}/{OMNI_MAX_REFS} · 图片 {localImages.length + (boundImage ? 1 : 0)} · 视频 {localVideos.length + (boundVideo ? 1 : 0)}</span></div>
+      <input ref={imageInputRef} type="file" accept={ACCEPTED_IMAGE_TYPES} multiple hidden data-testid="omni-image-file-input"
+        onChange={(e) => { const files = e.target.files; if (files) void accept('image', files); e.currentTarget.value = ''; }} />
+      <input ref={videoInputRef} type="file" accept={ACCEPTED_VIDEO_TYPES} multiple hidden data-testid="omni-video-file-input"
+        onChange={(e) => { const files = e.target.files; if (files) void accept('video', files); e.currentTarget.value = ''; }} />
+      {boundImage || boundVideo ? (
+        <div className="c-omni-bound-list">
+          {boundImage ? (
+            <div className={`c-omni-bound${inputs.image?.value ? '' : ' is-waiting'}`} data-testid="omni-bound-image">
+              <button type="button" className="c-omni-tag port-image" data-testid="omni-tag-image-1" disabled={promptLocked} title={tokenTitle} onClick={() => insertToken('@Image1')}>@Image1</button>
+              <span className="c-omni-bound-copy"><b>← {inputs.image?.sourceLabel || '上游图像'}</b><small>{inputs.image?.value ? '端口参考图 · 已接入' : '等待上游输出图像…'}</small></span>
+            </div>
+          ) : null}
+          {boundVideo ? (
+            <div className={`c-omni-bound${inputs.video?.value ? '' : ' is-waiting'}`} data-testid="omni-bound-video">
+              <button type="button" className="c-omni-tag port-video" data-testid="omni-tag-video-1" disabled={promptLocked} title={tokenTitle} onClick={() => insertToken('@Video1')}>@Video1</button>
+              <span className="c-omni-bound-copy"><b>← {inputs.video?.sourceLabel || '上游视频'}</b><small>{inputs.video?.value ? '端口参考视频 · 已接入' : '等待上游输出视频…'}</small></span>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {refs.length ? (
+        <div className="c-omni-grid">
+          {localImages.map((r, i) => {
+            const n = i + imageStart;
+            return (
+              <div className="c-omni-card is-image" key={r.id} data-testid={`omni-image-${n}`}>
+                <div className="c-omni-thumb">
+                  <img src={r.dataUrl} alt={r.name} />
+                  <button type="button" className="c-omni-tag is-image" data-testid={`omni-tag-image-${n}`} disabled={promptLocked} title={tokenTitle} onClick={() => insertToken(`@Image${n}`)}>{`@Image${n}`}</button>
+                  <button type="button" className="c-omni-remove" data-testid={`omni-remove-image-${n}`} title={`移除参考图「${r.name}」`} aria-label="移除参考图" disabled={running} onClick={() => removeLocal(r.id)}><X size={11} /></button>
+                </div>
+                <span className="c-omni-name" title={r.name}>{r.name}</span>
+                <span className="c-omni-size">{formatBytes(r.size)}</span>
+              </div>
+            );
+          })}
+          {localVideos.map((r, i) => {
+            const n = i + videoStart;
+            return (
+              <div className="c-omni-card is-video" key={r.id} data-testid={`omni-video-${n}`}>
+                <div className="c-omni-thumb">
+                  <video src={r.dataUrl} muted playsInline preload="metadata" />
+                  <button type="button" className="c-omni-tag is-video" data-testid={`omni-tag-video-${n}`} disabled={promptLocked} title={tokenTitle} onClick={() => insertToken(`@Video${n}`)}>{`@Video${n}`}</button>
+                  <button type="button" className="c-omni-remove" data-testid={`omni-remove-video-${n}`} title={`移除参考视频「${r.name}」`} aria-label="移除参考视频" disabled={running} onClick={() => removeLocal(r.id)}><X size={11} /></button>
+                </div>
+                <span className="c-omni-name" title={r.name}>{r.name}</span>
+                <span className="c-omni-size">{formatBytes(r.size)}</span>
+              </div>
+            );
+          })}
+        </div>
+      ) : !boundImage && !boundVideo ? (
+        <div className="c-omni-empty" data-testid="omni-empty">还没有参考素材。可一次选择多张图片或多段视频，也可把左侧「图片素材」「视频素材」接到上方端口。</div>
+      ) : null}
+      {missing > 0 ? <div className="c-omni-warning" role="status" data-testid="omni-missing-warning">有 {missing} 个本地上传素材未能从本机缓存恢复，请移除后重新上传。</div> : null}
+      <div className="c-omni-add-row">
+        <button type="button" className="c-omni-add is-image" data-testid="omni-add-images" disabled={running || reading === 'video' || total >= OMNI_MAX_REFS} onClick={() => imageInputRef.current?.click()}>
+          {reading === 'image' ? <LoaderCircle size={12} className="spin" /> : <ImagePlus size={12} />}<span>{reading === 'image' ? '正在读取图片…' : '添加参考图（可多选）'}</span>
+        </button>
+        <button type="button" className="c-omni-add is-video" data-testid="omni-add-videos" disabled={running || reading === 'image' || total >= OMNI_MAX_REFS} onClick={() => videoInputRef.current?.click()}>
+          {reading === 'video' ? <LoaderCircle size={12} className="spin" /> : <Film size={12} />}<span>{reading === 'video' ? '正在读取视频…' : '添加参考视频（可多选）'}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /* ------------------------------ chat node ------------------------------ */
 
 function Bubbles({ messages, running, statusText }: { messages: ChatMessage[]; running: boolean; statusText?: string }) {
@@ -643,11 +751,12 @@ function ImageBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile }: { 
 
 /* ------------------------------ video node ------------------------------ */
 
-function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPickVideo }: { node: VideoNode; nodes: CanvasNode[]; inputs: NodeInputStates; now: number; onUpdate: Props['onUpdate']; onRun: Props['onRun']; onPickFile: Props['onPickFile']; onPickVideo: Props['onPickVideo'] } & PickProps) {
+function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPickVideo, onAddOmniRefs }: { node: VideoNode; nodes: CanvasNode[]; inputs: NodeInputStates; now: number; onUpdate: Props['onUpdate']; onRun: Props['onRun']; onPickFile: Props['onPickFile']; onPickVideo: Props['onPickVideo']; onAddOmniRefs: Props['onAddOmniRefs'] } & PickProps) {
   const running = node.run.status === 'running';
   const mode = node.mode;
   const fromImage = mode === 'image';
   const fromVideo = mode === 'video';
+  const fromOmni = mode === 'omni';
   const action: 'edit' | 'extend' = node.videoAction === 'extend' ? 'extend' : 'edit';
   const ratios = fromVideo ? VIDEO_V2V_RATIOS : fromImage ? VIDEO_IMAGE_RATIOS : VIDEO_RATIOS;
   const durationValue = String(node.duration);
@@ -657,7 +766,7 @@ function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPi
     if (running || node.mode === next) return;
     onUpdate(node.id, {
       mode: next,
-      size: next === 'text' ? (node.size === 'auto' ? '16:9' : node.size) : 'auto',
+      size: next === 'text' || next === 'omni' ? (node.size === 'auto' ? '16:9' : node.size) : 'auto',
       result: undefined,
       run: { status: 'idle' },
     });
@@ -668,8 +777,10 @@ function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPi
     const rounded = String(Math.min(30, Math.max(4, Math.round(seconds))));
     if (rounded !== String(node.duration)) onUpdate(node.id, { duration: rounded });
   }
-  const promptLabel = fromVideo ? (action === 'extend' ? '续拍内容' : '编辑要求') : fromImage ? '运动描述' : '画面提示词';
-  const promptPlaceholder = fromVideo
+  const promptLabel = fromOmni ? '创作提示词 · 用 @ 引用素材' : fromVideo ? (action === 'extend' ? '续拍内容' : '编辑要求') : fromImage ? '运动描述' : '画面提示词';
+  const promptPlaceholder = fromOmni
+    ? '用 @Image1、@Image2 指代参考图，@Video1、@Video2 指代参考视频，例如：让 @Image1 的主角走进 @Image2 的场景，沿用 @Video1 的运镜和节奏，生成一支全新短片…（未连接文本节点时使用）'
+    : fromVideo
     ? (action === 'extend'
       ? '描述接下来要发生什么，例如：镜头继续缓慢推近，主体保持一致，不重复原片已有内容…（未连接文本节点时使用）'
       : '描述要如何修改参考视频，例如：整体改为黑白电影风格，保留主体、构图与镜头运动，不要续拍…（未连接文本节点时使用）')
@@ -683,8 +794,15 @@ function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPi
           className={mode === 'image' ? 'is-active' : ''} onClick={() => switchMode('image')}><Clapperboard size={13} />图生视频</button>
         <button type="button" role="tab" aria-selected={fromVideo} disabled={running} data-testid="video-mode-video"
           className={fromVideo ? 'is-active' : ''} onClick={() => switchMode('video')}><Film size={13} />视频生视频</button>
+        <button type="button" role="tab" aria-selected={fromOmni} disabled={running} data-testid="video-mode-reference"
+          className={fromOmni ? 'is-active' : ''} onClick={() => switchMode('omni')} title="上传多张参考图 + 多段参考视频，按提示自由引用创作新视频"><Layers size={13} />全能参考</button>
       </div>
-      {fromVideo ? (
+      {fromOmni ? (
+        <div className="c-ref-section c-omni-section" data-testid="video-omni-section">
+          <OmniReferenceTray node={node} inputs={inputs} running={running} onUpdate={onUpdate} onAddOmniRefs={onAddOmniRefs} />
+          <div className="c-v2v-note c-omni-note" data-testid="video-omni-note">全能参考：可混合上传多张参考图 + 多段参考视频（含端口接入合计最多 10 个）。点击素材上的 @ImageN / @VideoN 标签可插入提示词，用它指定谁当主角/商品/场景、谁提供动作/运镜/节奏；模型按你的提示创作一支新视频，不强制续拍或改写原视频。时长与画幅由上方下拉选择，成片时长以实际上游返回为准。</div>
+        </div>
+      ) : fromVideo ? (
         <div className="c-segment c-video-action" role="group" aria-label="视频生视频方式">
           <button type="button" aria-pressed={action === 'edit'} disabled={running} data-testid="video-action-edit"
             className={action === 'edit' ? 'is-active' : ''} onClick={() => onUpdate(node.id, { videoAction: 'edit' })}>编辑原片 · 不续拍</button>
@@ -724,12 +842,12 @@ function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPi
       {result ? (
         <div className="c-result" data-testid="video-result">
           <video src={mediaUrl(result.url)} controls playsInline preload="metadata" data-testid="video-result-el" />
-          <div className="c-result-caption"><CheckCircle2 size={12} /><span>已保存到媒体库{result.sourceMode === 'video' ? ` · ${result.videoAction === 'extend' ? '续拍原片' : '编辑原片'}` : ''}{result.elapsed !== undefined ? ` · ${result.elapsed}s` : ''}{result.bytes ? ` · ${formatBytes(result.bytes)}` : ''}</span></div>
+          <div className="c-result-caption"><CheckCircle2 size={12} /><span>已保存到媒体库{result.sourceMode === 'video' ? ` · ${result.videoAction === 'extend' ? '续拍原片' : '编辑原片'}` : result.sourceMode === 'omni' ? ' · 全能参考' : ''}{result.elapsed !== undefined ? ` · ${result.elapsed}s` : ''}{result.bytes ? ` · ${formatBytes(result.bytes)}` : ''}</span></div>
         </div>
       ) : running ? (
-        <div className="c-result-wait is-live" data-testid="video-progress"><span className="c-result-wait-icon"><LoaderCircle size={24} className="spin" /></span><span className="c-result-wait-title">{fromVideo ? 'MUSE 正在处理参考视频' : 'MUSE 正在渲染视频'}</span><span className="c-result-wait-desc">{node.run.statusText || '正在创建视频任务…'}<br />已等待 {Math.max(0, Math.floor((now - (node.run.startedAt || now)) / 1000))} 秒 · 通常需要 1–3 分钟</span></div>
+        <div className="c-result-wait is-live" data-testid="video-progress"><span className="c-result-wait-icon"><LoaderCircle size={24} className="spin" /></span><span className="c-result-wait-title">{fromOmni ? 'MUSE 正在按多元素材创作' : fromVideo ? 'MUSE 正在处理参考视频' : 'MUSE 正在渲染视频'}</span><span className="c-result-wait-desc">{node.run.statusText || '正在创建视频任务…'}<br />已等待 {Math.max(0, Math.floor((now - (node.run.startedAt || now)) / 1000))} 秒 · 通常需要 1–3 分钟</span></div>
       ) : node.run.status === 'error' ? null : (
-        <div className="c-result-wait" data-testid="video-empty"><span className="c-result-wait-icon"><Clapperboard size={22} /></span><span className="c-result-wait-title">{fromVideo ? `准备${action === 'extend' ? '续拍' : '编辑'}参考视频` : '准备生成第一段视频'}</span><span className="c-result-wait-desc">{fromVideo ? `连接上游生成的视频或上传参考视频，写下${action === 'extend' ? '续拍' : '修改'}要求后运行；成品可继续接到下一个视频节点。` : fromImage ? '连接上游生成的图片或上传首帧，写下运动描述后运行。' : '写下镜头与动作描述后点击下方按钮，成品会自动保存到媒体库。'}</span></div>
+        <div className="c-result-wait" data-testid="video-empty"><span className="c-result-wait-icon"><Clapperboard size={22} /></span><span className="c-result-wait-title">{fromOmni ? '准备全能参考创作' : fromVideo ? `准备${action === 'extend' ? '续拍' : '编辑'}参考视频` : '准备生成第一段视频'}</span><span className="c-result-wait-desc">{fromOmni ? '用「添加参考图/参考视频」一次选多张、多段，或把图片素材/视频素材接到上方端口；在提示词里用 @Image1、@Video1 指定用途后运行。' : fromVideo ? `连接上游生成的视频或上传参考视频，写下${action === 'extend' ? '续拍' : '修改'}要求后运行；成品可继续接到下一个视频节点。` : fromImage ? '连接上游生成的图片或上传首帧，写下运动描述后运行。' : '写下镜头与动作描述后点击下方按钮，成品会自动保存到媒体库。'}</span></div>
       )}
     </>
   );

@@ -77,7 +77,8 @@ function openVideoDraftDb(): Promise<IDBDatabase> {
   });
 }
 
-export async function cacheVideoAsset(asset: RefAsset): Promise<boolean> {
+/** Cache any local reference asset (image or video) in IndexedDB so autosave only carries its id. */
+export async function cacheReferenceAsset(asset: RefAsset): Promise<boolean> {
   try {
     const db = await openVideoDraftDb();
     try {
@@ -91,6 +92,10 @@ export async function cacheVideoAsset(asset: RefAsset): Promise<boolean> {
     } finally { db.close(); }
     return true;
   } catch (_) { return false; }
+}
+
+export async function cacheVideoAsset(asset: RefAsset): Promise<boolean> {
+  return cacheReferenceAsset(asset);
 }
 
 export async function readCachedVideoAsset(id: string): Promise<RefAsset | null> {
@@ -108,6 +113,42 @@ export async function readCachedVideoAsset(id: string): Promise<RefAsset | null>
       return { id: String(row.id), name: String(row.name || 'video'), size: Number(row.size) || 0, mime: String(row.mime || 'video/mp4'), dataUrl: row.dataUrl };
     } finally { db.close(); }
   } catch (_) { return null; }
+}
+
+/** Read back a cached omni-reference asset. The MIME prefix is re-validated, never trusting stored JSON blindly. */
+export async function readCachedReferenceAsset(id: string): Promise<RefAsset | null> {
+  try {
+    const db = await openVideoDraftDb();
+    try {
+      const row = await new Promise<any>((resolve, reject) => {
+        const tx = db.transaction(VIDEO_DRAFT_STORE, 'readonly');
+        const req = tx.objectStore(VIDEO_DRAFT_STORE).get(id);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error || new Error('IndexedDB read failed'));
+      });
+      if (!row || typeof row !== 'object' || row.id !== id || typeof row.dataUrl !== 'string') return null;
+      const imageOk = /^data:image\/(jpeg|png|webp|gif|avif|heic|heif);base64,/.test(row.dataUrl);
+      const videoOk = /^data:video\/(mp4|quicktime|webm|3gpp);base64,/.test(row.dataUrl);
+      if ((!imageOk && !videoOk) || row.dataUrl.length > 60 * 1024 * 1024) return null;
+      return { id: String(row.id), name: String(row.name || 'reference'), size: Number(row.size) || 0, mime: String(row.mime || ''), dataUrl: row.dataUrl };
+    } finally { db.close(); }
+  } catch (_) { return null; }
+}
+
+/** Best-effort removal when a local omni reference is deleted from its node. */
+export async function removeCachedReferenceAsset(id: string): Promise<void> {
+  try {
+    const db = await openVideoDraftDb();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(VIDEO_DRAFT_STORE, 'readwrite');
+        tx.objectStore(VIDEO_DRAFT_STORE).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('IndexedDB delete failed'));
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB delete aborted'));
+      });
+    } finally { db.close(); }
+  } catch (_) { /* cache hygiene only */ }
 }
 
 /** Drop cached clips no canvas node refers to anymore. Called once per canvas load. */

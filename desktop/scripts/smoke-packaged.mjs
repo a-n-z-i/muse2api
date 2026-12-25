@@ -140,7 +140,7 @@ try {
   if (canvasInfo.nodes.join(',') !== 'chat,prompt,image,video') throw new Error('packaged canvas is not the new four-node workflow: ' + canvasInfo.nodes);
   if (canvasInfo.edges !== 3 || canvasInfo.libraryItems.length !== 7 || !canvasInfo.libraryItems.includes('视频素材') || !canvasInfo.libraryItems.includes('输出预览') || canvasInfo.labels.length) throw new Error('packaged canvas controls incomplete (seven node types incl. 视频素材): ' + JSON.stringify(canvasInfo));
   if (canvasInfo.bridge !== 'function' || canvasInfo.exportBridge !== 'function' || canvasInfo.runDisabled) throw new Error('packaged canvas bridge/run button not ready');
-  if (canvasInfo.videoBridge !== 'function' || canvasInfo.videoModes.join(',') !== 'video-mode-text,video-mode-image,video-mode-video' || canvasInfo.videoInPorts.join(',') !== 'text,image,video') throw new Error('packaged video-to-video controls/bridge missing: ' + JSON.stringify({ bridge: canvasInfo.videoBridge, modes: canvasInfo.videoModes, ports: canvasInfo.videoInPorts }));
+  if (canvasInfo.videoBridge !== 'function' || canvasInfo.videoModes.join(',') !== 'video-mode-text,video-mode-image,video-mode-video,video-mode-reference' || canvasInfo.videoInPorts.join(',') !== 'text,image,video') throw new Error('packaged video controls/bridge missing (four tabs incl. 全能参考): ' + JSON.stringify({ bridge: canvasInfo.videoBridge, modes: canvasInfo.videoModes, ports: canvasInfo.videoInPorts }));
   if (!canvasInfo.hasExport || !canvasInfo.hasUndo || !canvasInfo.hasRedo || !canvasInfo.undoDisabled) throw new Error('packaged canvas is missing the new undo/redo/export toolbar: ' + JSON.stringify(canvasInfo));
   if (!canvasInfo.library || !canvasInfo.stage || !(canvasInfo.library.right <= canvasInfo.stage.x + 1) || Math.abs(canvasInfo.library.y - canvasInfo.stage.y) > 1) throw new Error('packaged library is not docked beside the stage: ' + JSON.stringify({ lib: canvasInfo.library, stage: canvasInfo.stage }));
   if (canvasInfo.imageResolution !== '3k' || canvasInfo.imageTarget !== '3072×1728 px' || canvasInfo.imageResolutionOptions.join('|') !== '2K · 高清|3K · 超清（推荐）|4K · 超高清|自定义像素…') throw new Error('packaged image resolution selector/default target wrong: ' + JSON.stringify({ res: canvasInfo.imageResolution, target: canvasInfo.imageTarget, options: canvasInfo.imageResolutionOptions }));
@@ -177,6 +177,38 @@ try {
   console.log('packaged canvas: 视频生视频 dual-mode + optional reference image PASS — 编辑原片 is default, 结尾续拍 switches to run=续拍视频 with 成片=原片+续拍 explanation, and the orange reference-image section is visible with waiting state for the ungenerated upstream image');
   await page.locator('[data-testid="canvas-fit"]').click();
   await page.waitForTimeout(700);
+  // v2.5.0: 全能参考 tab — four modes, multi-reference tray, bound orange image becomes @Image1, local multi-upload buttons present.
+  await page.locator('.canvas-node[data-node-type="video"] [data-testid="video-mode-reference"]').click();
+  await page.waitForTimeout(500);
+  const omniInfo = await page.evaluate(() => {
+    const node = document.querySelector('.canvas-node[data-node-type="video"]');
+    return {
+      tabs: [...(node?.querySelectorAll('[data-testid^="video-mode-"]') || [])].map((el) => ({ id: el.dataset.testid, selected: el.getAttribute('aria-selected') })),
+      tray: Boolean(node?.querySelector('[data-testid="omni-reference-tray"]')),
+      count: node?.querySelector('[data-testid="omni-ref-count"]')?.textContent?.trim() || '',
+      boundImage: node?.querySelector('[data-testid="omni-bound-image"]')?.textContent?.trim() || '',
+      note: node?.querySelector('[data-testid="video-omni-note"]')?.textContent?.trim() || '',
+      addImages: Boolean(node?.querySelector('[data-testid="omni-add-images"]')),
+      addVideos: Boolean(node?.querySelector('[data-testid="omni-add-videos"]')),
+      multiImage: node?.querySelector('[data-testid="omni-image-file-input"]')?.hasAttribute('multiple'),
+      multiVideo: node?.querySelector('[data-testid="omni-video-file-input"]')?.hasAttribute('multiple'),
+      runLabel: node?.querySelector('[data-testid="run-video"]')?.textContent?.trim() || '',
+      status: node?.querySelector('[data-testid="node-status"]')?.textContent?.trim() || '',
+    };
+  });
+  if (omniInfo.tabs.length !== 4 || omniInfo.tabs[3].id !== 'video-mode-reference' || omniInfo.tabs[3].selected !== 'true' || !omniInfo.tray || !omniInfo.count.includes('已选 1/10 · 图片 1 · 视频 0') || !omniInfo.boundImage.includes('@Image1') || !omniInfo.boundImage.includes('等待上游输出图像') || !omniInfo.addImages || !omniInfo.addVideos || !omniInfo.multiImage || !omniInfo.multiVideo || !omniInfo.note.includes('多张参考图 + 多段参考视频') || !omniInfo.runLabel.includes('全能参考生成') || !omniInfo.status.includes('全能参考')) throw new Error('packaged 全能参考 tab/tray missing or wrong: ' + JSON.stringify(omniInfo));
+  await page.locator('[data-testid="canvas-fit"]').click();
+  await page.waitForTimeout(700);
+  const shotOmni = path.join(outDir, 'packaged-04-canvas-omni-1440.png');
+  await page.mouse.move(760, 820); await page.waitForTimeout(450);
+  await page.screenshot({ path: shotOmni });
+  console.log('captured', shotOmni);
+  console.log('packaged canvas: 全能参考 PASS — fourth tab selected, multi-reference tray visible, bound upstream image shown as @Image1 waiting, multi-select add buttons for images/videos present, run=全能参考生成');
+  // Restore the video-to-video extend state used by the existing packaged-02 screenshot below.
+  await page.locator('.canvas-node[data-node-type="video"] [data-testid="video-mode-video"]').click();
+  await page.waitForTimeout(450);
+  await page.locator('[data-testid="canvas-fit"]').click();
+  await page.waitForTimeout(650);
   const blocked = await page.evaluate(() => window.museDesktop.readMediaDataUrl('/admin/status'));
   if (blocked?.ok !== false) throw new Error('media:data-url allowlist did not reject non-media path');
   console.log('packaged canvas bridge: media:data-url rejects non-media path ->', JSON.stringify(blocked));

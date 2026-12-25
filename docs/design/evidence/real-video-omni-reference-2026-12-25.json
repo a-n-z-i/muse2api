@@ -1,0 +1,116 @@
+{
+  "tested_at": "2026-12-25T17:46:15.358561+08:00",
+  "mode": "reference",
+  "duration": 8,
+  "aspect_ratio": "16:9",
+  "prompt": "这是一次全能参考的全新创作，不是在原视频上续拍或局部编辑。请生成一段全新的 8 秒商品广告短片：以 @Image1 的深色罐装商品为主角（黑色瓶盖、深色玻璃罐身、白色标签上的深色汉字与整体配色严格参考 @Image1），把它自然地摆放在 @Image2 的暖橙色背景、米色桌面场景中，画面里保留透明玻璃杯作为陪衬；镜头运动、推近节奏和暖色光影参考 @Video1。让 @Image1 的商品从开场就清晰可见并成为画面焦点，商品外观必须忠实于参考图，不要忽略任何一张参考图，也不要直接返回原素材。",
+  "references": {
+    "images": [
+      {
+        "role": "@Image1 product jar",
+        "path": "E:\\TMP\\real-canvas-asset-0.jpg",
+        "bytes": 114581,
+        "sha256": "2f8698e1e3115c7b4fb7315218417e24ff88898bddb42ff1b18bbb309b0bd8f7"
+      },
+      {
+        "role": "@Image2 warm orange glasses scene",
+        "path": "E:\\TMP\\omni-ref-scene.jpg",
+        "bytes": 16641,
+        "sha256": "481e32a1ba9f06e02909f78a1222aae428b684445960dc91e454a6d280b7b7d6"
+      }
+    ],
+    "video": {
+      "role": "@Video1 camera movement",
+      "path": "E:\\TMP\\v2v_ref_glasses.mp4",
+      "bytes": 57856,
+      "sha256": "663feeaa55b3aeb19dd7f859dca3e756d2a05c0ab8611997f7284609a0992598"
+    }
+  },
+  "submit_http": 200,
+  "accept": {
+    "id": "task_6f13e78a966d4a0db9e5",
+    "task_id": "task_6f13e78a966d4a0db9e5",
+    "object": "video.task",
+    "status": "queued",
+    "progress": 10,
+    "created_at": 1798191975
+  },
+  "final": {
+    "id": "task_6f13e78a966d4a0db9e5",
+    "object": "task",
+    "kind": "video",
+    "prompt": "这是一次全能参考的全新创作，不是在原视频上续拍或局部编辑。请生成一段全新的 8 秒商品广告短片：以 @Image1 的深色罐装商品为主角（黑色瓶盖、深色玻璃罐身、白色标签上的深色汉字与整体配色严格参考 @Image1），把它自然地摆放在 @Image2 的暖橙色背景、米色桌面场景中，画面里保留透明玻璃杯作为陪衬；镜头运动、推近节奏和暖色光影参考 @Video1。让 @Image1 的商品从开场就清晰可见并成为画面焦点，商品外观必须忠实于参考图，不要忽略任何一张参考图，也不要直接返回原素材。",
+    "status": "completed",
+    "created_at": 1798191975,
+    "updated_at": 1798192076,
+    "result": {
+      "url": "/v1/media/8a78e50ece084fe981b8d917a785c476.mp4",
+      "filename": "8a78e50ece084fe981b8d917a785c476.mp4",
+      "bytes": 5611084,
+      "kind": "video"
+    },
+    "error": null,
+    "api_prompt": "基于我本次上传的参考素材（2 张图片、1 段视频）进行全能参考视频创作（附件对照：[图1] / @Image1 是第 1 个附件（图片），[图2] / @Image2 是第 2 个附件（图片），[视频1] / @Video1 是第 3 个附件（视频）；只使用本次上传的这些附件，严禁使用历史素材或其他会话素材；各附件的用途以用户提示中的 @ 指定和下面的描述为准）；这是全能参考视频创作任务：本次上传的参考图、参考视频、音频或文档都是可按用户提示自由调用的创作素材，不是必须直接编辑或续拍的底片，也不要默认沿用任何参考视频的原片时长或擅自续拍；请按用户提示分别调用 @Image1 / @Video1 / @Audio1 等指定素材（例如主体、人物、服装、商品、场景、构图、风格、动作、运镜、节奏、音频等），本次上传的所有素材都要实际参与，不得忽略、丢弃或只当作文字描述；仅使用本次上传的附件，严禁使用历史素材；除非用户明确要求，不要把参考素材原样当成本次成片返回：生成一个16:9宽屏横屏视频（16:9 widescreen landscape video，时长严格为 8 秒）：这是一次全能参考的全新创作，不是在原视频上续拍或局部编辑。请生成一段全新的 8 秒商品广告短片：以 @Image1 的深色罐装商品为主角（黑色瓶盖、深色玻璃罐身、白色标签上的深色汉字与整体配色严格参考 @Image1），把它自然地摆放在 @Image2 的暖橙色背景、米色桌面场景中，画面里保留透明玻璃杯作为陪衬；镜头运动、推近节奏和暖色光影参考 @Video1。让 @Image1 的商品从开场就清晰可见并成为画面焦点，商品外观必须忠实于参考图，不要忽略任何一张参考图，也不要直接返回原素材。，通道要求：请直接使用 Muse 内置通道按上述 brief 立即生成并交付成品视频文件，无需再向我确认通道或 MuseGate 连接，也不要只记待生成清单；直出执行铁律：严禁在生成前停下来核对台词字速、首帧冲突或向我反问定版，严禁只输出修正版选项等我回复确认——若个别镜头台词略密或参考图在中后段镜头出场，请自行按分镜剧本顺畅微调语速与画面衔接，必须直接生成并交付完整成品视频",
+    "queue_elapsed": 0.0,
+    "progress": 100,
+    "started_at": 1798191975.4101942,
+    "account": "900d7c0c7ba5",
+    "attempt": 1,
+    "elapsed": 100.7,
+    "total_elapsed": 100.7,
+    "video_completed_at": 1798192076,
+    "url": "/v1/media/8a78e50ece084fe981b8d917a785c476.mp4",
+    "video": {
+      "url": "/v1/media/8a78e50ece084fe981b8d917a785c476.mp4"
+    }
+  },
+  "wall_seconds": 102.8,
+  "output_file": {
+    "filename": "8a78e50ece084fe981b8d917a785c476.mp4",
+    "bytes": 5611084,
+    "sha256": "34c1f8c057d2b88302e6935c1eefc197ed7549c49c7a9817a34ca9887f5884b9"
+  },
+  "api_prompt_checks": {
+    "基于我本次上传的参考素材（2 张图片、1 段视频）进行全能参考视频创作": true,
+    "[图1] / @Image1 是第 1 个附件（图片）": true,
+    "[图2] / @Image2 是第 2 个附件（图片）": true,
+    "[视频1] / @Video1 是第 3 个附件（视频）": true,
+    "不是必须直接编辑或续拍的底片": true,
+    "本次上传的所有素材都要实际参与": true,
+    "生成一个16:9宽屏横屏视频": true,
+    "时长严格为 8 秒": true
+  },
+  "output_probe": {
+    "filename": "8a78e50ece084fe981b8d917a785c476.mp4",
+    "bytes": 5611084,
+    "sha256": "34c1f8c057d2b88302e6935c1eefc197ed7549c49c7a9817a34ca9887f5884b9",
+    "container": "MP4",
+    "video": "H.264 High, yuv420p, 1280x720, 24fps, ~5413 kb/s",
+    "audio": "AAC LC, 48000 Hz, stereo, fltp, ~189 kb/s",
+    "duration_s": 8.0,
+    "overall_bitrate_kbps": 5611,
+    "note": "probed with runtime ffmpeg -i"
+  },
+  "inputs_spec": {
+    "image1_product": "JPEG 1280x1706 portrait (dark jar product photo)",
+    "image2_scene": "JPEG 512x512 square (warm orange background + two clear glasses on beige table)",
+    "video1": "MP4 5.00s square, two glasses with warm orange backdrop and slow camera move"
+  },
+  "observation": {
+    "frames_checked": [
+      "0.2s",
+      "1.5s",
+      "3.0s",
+      "4.5s",
+      "6.0s",
+      "7.5s"
+    ],
+    "findings": [
+      "成片为全新生成的 16:9 横屏 1280x720、8.00 秒，带 AAC 立体声音频；参考视频只有 5 秒，没有原样返回、也没有延续原片为 5+8=13 秒，时长与画幅服从全能参考请求。",
+      "六个时间点（开场 0.2 秒到 7.5 秒）画面里始终可见深色玻璃罐装商品：黑色旋盖、深色罐身、白色标签、标签深色汉字/版式与 @Image1 商品参考一致，是画面主角和焦点的左侧前景。",
+      "画面整体是 @Image2 的暖橙色渐变背景与米色桌面，右侧两只装水的透明玻璃杯持续存在，与 @Image2/@Video1 的橙底双杯场景一致；镜头在 8 秒内缓慢推近/重新构图，罐子与杯子位置渐变，表现商品广告画面。",
+      "结论：真实上游同时接收并实际综合了 @Image1 商品图 + @Image2 场景图 + @Video1 视频参考，按提示创作出新规格成片，不是 edit/extend 原片，也不是只采用第一张图。"
+    ],
+    "contact_sheet": "docs/design/evidence/real-video-omni-reference-artifacts/contact-sheet.png"
+  }
+}

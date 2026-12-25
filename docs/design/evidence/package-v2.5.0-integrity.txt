@@ -1,0 +1,69 @@
+Muse2API Studio v2.5.0 package integrity 2026-12-25T09:43:12.237Z
+exe bytes=251267072 mtime=2026-12-25T09:42:54.076Z
+asar dist/assets/index-BthEFG9g.css bytes=106753 sha256_16=0fc696234c771ada matches_dist=true
+asar dist/assets/index-DcVoiyJa.js bytes=983675 sha256_16=85b1c8a651572d75 matches_dist=true
+asar dist/index.html bytes=766 sha256_16=94adf1f2354e2195 matches_dist=true
+asar electron/main.cjs bytes=50210 sha256_16=7df166caddffafbb matches_source=true
+asar electron/preload.cjs bytes=3784 sha256_16=30405badf9732214 matches_source=true
+resources/backend/app.py bytes=222866 sha256_16=9f72d2ef39751107 matches_source=true
+resources/backend/engine.py bytes=168788 sha256_16=191502566dacaed8 matches_source=true
+resources/backend/store.py bytes=37189 sha256_16=93f5b1539f02e911 matches_source=true
+resources/backend/config.py bytes=8976 sha256_16=d1bdfc4dfea7f5b7 matches_source=true
+backend marker def image_copy_intent=true
+backend marker def image_clean_policy=true
+backend marker copy_requested_conflict=true
+backend marker clean_scoped_to_overlay=true
+backend marker 【参考图保真要求】=true
+backend marker 【文案保留要求】=true
+backend marker 只清除参考图中叠加在画面上的水印=true
+backend marker clean_output_copy_intent=true
+backend marker def video_reference_order=true
+backend marker _VIDEO_REFERENCE_FIRST_MODES=true
+backend marker 混合参考要求=true
+backend marker 必须同时纳入本次生成=true
+backend marker 不得让它顶替参考视频作为底片=true
+backend marker _VIDEO_OMNI_REFERENCE_MODES=true
+backend marker def is_video_omni_reference_mode=true
+backend marker 全能参考视频创作任务=true
+backend marker 不是必须直接编辑或续拍的底片=true
+backend marker 本次上传的所有素材都要实际参与=true
+bundle marker video-mode-video=true
+bundle marker video-ref-file-input=true
+bundle marker video-v2v-note=true
+bundle marker video-asset-file-input=true
+bundle marker video-asset-preview-el=true
+bundle marker image-clean-notice=true
+bundle marker copy_requested_conflict=true
+bundle marker muse2api_canvas_video_drafts=true
+bundle marker draftVideoId=true
+bundle marker video-image-ref-section=true
+bundle marker video-image-note=true
+bundle marker video-mode-reference=true
+bundle marker omni-reference-tray=true
+bundle marker omni-image-file-input=true
+bundle marker omni-video-file-input=true
+bundle marker omni-tag-image-=true
+bundle marker omni-add-videos=true
+bundle marker omni-ref-count=true
+bundle marker omni-bound-video=true
+bundle marker video-omni-note=true
+bundle marker omniRefIds=true
+bundle marker 全能参考生成=true
+bundle marker 全能参考至少需要=true
+bundle marker video-action-extend=true
+bundle marker video-action-edit=true
+css marker .c-video-action=true
+css marker .c-video-image-ref=true
+css marker .c-video-ref-preview=true
+css marker .c-v2v-note=true
+css marker .c-clean-notice=true
+css marker .c-video-asset-preview=true
+css marker .c-video-asset-info=true
+css marker .c-omni-tray=true
+css marker .c-omni-grid=true
+css marker .c-omni-tag=true
+css marker .c-omni-add=true
+css marker .c-omni-note=true
+bundle rule: .canvas-world{pointer-events:none;will-change:auto;position:absolute;top:0;left:0}
+electron main media:video-data-url=true, preload readMediaVideoDataUrl=true
+INTEGRITY PASS

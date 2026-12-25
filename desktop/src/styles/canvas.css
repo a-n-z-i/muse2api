@@ -700,6 +700,45 @@
 .c-video-image-ref .c-ref-waiting { height: 54px; border-radius: 9px; }
 .c-video-image-ref .c-ref-caption { padding: 14px 8px 5px; font-size: 9px; }
 .c-video-image-ref .c-dropzone.compact { min-height: 58px; padding: 8px; }
+/* v2.5.0: 全能参考 — multi-image + multi-video creative references with @ImageN / @VideoN tokens. */
+.c-omni-section { gap: 6px; }
+.c-omni-tray { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 8px; border-radius: 10px; border: 1px solid rgba(72, 217, 173, 0.2); background: rgba(72, 217, 173, 0.035); }
+.c-omni-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10px; font-weight: 650; color: #b9f2e0; }
+.c-omni-count { font-size: 9px; font-weight: 500; color: #7fb9a9; white-space: nowrap; }
+.c-omni-bound-list { display: flex; flex-direction: column; gap: 4px; }
+.c-omni-bound { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 5px 6px; border-radius: 7px; border: 1px solid rgba(148, 163, 210, 0.15); background: rgba(10, 15, 26, 0.45); }
+.c-omni-bound.is-waiting { border-color: rgba(255, 179, 92, 0.22); }
+.c-omni-bound-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.c-omni-bound-copy b { font-size: 9.5px; font-weight: 600; color: #cdd8ee; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.c-omni-bound-copy small { font-size: 8.5px; color: #7e8da4; }
+.c-omni-bound.is-waiting small { color: #d6a85e; }
+.c-omni-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.c-omni-card { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.c-omni-thumb { position: relative; height: 64px; border-radius: 8px; overflow: hidden; border: 1px solid rgba(148, 163, 210, 0.16); background: #050811; }
+.c-omni-card.is-image .c-omni-thumb { border-color: rgba(255, 179, 92, 0.25); }
+.c-omni-card.is-video .c-omni-thumb { border-color: rgba(179, 155, 255, 0.28); }
+.c-omni-thumb img, .c-omni-thumb video { display: block; width: 100%; height: 100%; object-fit: cover; background: #050811; }
+.c-omni-tag { display: inline-flex; align-items: center; justify-content: center; height: 18px; padding: 0 5px; border-radius: 5px; border: 1px solid rgba(148, 163, 210, 0.25); background: rgba(6, 10, 19, 0.82); color: #cfe5ff; font: 600 8.5px/1 var(--font-mono); cursor: pointer; backdrop-filter: blur(6px); white-space: nowrap; }
+.c-omni-thumb .c-omni-tag { position: absolute; left: 4px; top: 4px; z-index: 1; }
+.c-omni-tag:hover:not(:disabled) { border-color: rgba(72, 217, 173, 0.6); color: #fff; background: rgba(13, 42, 39, 0.92); }
+.c-omni-tag:disabled { opacity: 0.72; cursor: default; }
+.c-omni-tag.is-image, .c-omni-tag.port-image { color: #ffd08a; border-color: rgba(255, 179, 92, 0.35); }
+.c-omni-tag.is-video, .c-omni-tag.port-video { color: #d3c2ff; border-color: rgba(179, 155, 255, 0.38); }
+.c-omni-tag.port-image, .c-omni-tag.port-video { flex: 0 0 auto; }
+.c-omni-remove { position: absolute; right: 4px; top: 4px; z-index: 1; width: 18px; height: 18px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 5px; border: 1px solid rgba(148, 163, 210, 0.2); background: rgba(6, 10, 19, 0.82); color: #cdd7ef; cursor: pointer; backdrop-filter: blur(6px); }
+.c-omni-remove:hover:not(:disabled) { color: #ff97a6; border-color: rgba(255, 125, 144, 0.45); }
+.c-omni-remove:disabled { opacity: 0.5; cursor: not-allowed; }
+.c-omni-name { font-size: 8.5px; color: #aeb9d0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.c-omni-size { font-size: 8px; color: #68758f; font-family: var(--font-mono); }
+.c-omni-empty { min-height: 56px; display: flex; align-items: center; justify-content: center; padding: 8px; text-align: center; border-radius: 8px; border: 1px dashed rgba(72, 217, 173, 0.25); background: rgba(72, 217, 173, 0.03); color: #86a99f; font-size: 9.5px; line-height: 1.55; }
+.c-omni-warning { font-size: 9px; line-height: 1.5; color: #e2ad55; }
+.c-omni-add-row { display: flex; gap: 6px; }
+.c-omni-add { flex: 1 1 0; min-width: 0; height: 28px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; border-radius: 7px; border: 1px solid rgba(148, 163, 210, 0.18); background: rgba(148, 163, 210, 0.06); color: #c5d0e4; font-size: 9.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.c-omni-add.is-image { border-color: rgba(255, 179, 92, 0.25); color: #f1c58a; }
+.c-omni-add.is-video { border-color: rgba(179, 155, 255, 0.26); color: #d3c2ff; }
+.c-omni-add:hover:not(:disabled) { background: rgba(148, 163, 210, 0.13); color: #fff; }
+.c-omni-add:disabled { opacity: 0.45; cursor: not-allowed; }
+.c-omni-note { color: #829a98; }
 /* v2.4.1: 视频素材 — the local source node whose purple 视频输出 feeds 视频生视频 or 输出预览. */
 .c-asset-preview.c-video-asset-preview { height: 174px; border-color: rgba(179, 155, 255, 0.24); }
 .c-video-asset-preview video { display: block; width: 100%; height: 100%; object-fit: contain; background: #050811; }
