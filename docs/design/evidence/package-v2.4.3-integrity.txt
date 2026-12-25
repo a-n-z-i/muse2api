@@ -1,8 +1,8 @@
-Muse2API Studio v2.4.2 package integrity 2026-12-25T07:05:17.602Z
-exe bytes=251267072 mtime=2026-12-25T07:04:40.342Z
-asar dist/assets/index-CJ14AUgU.js bytes=969831 sha256_16=158f41497b85ca18 matches_dist=true
-asar dist/assets/index-DXVCV7d7.css bytes=102794 sha256_16=80af87738d349ae3 matches_dist=true
-asar dist/index.html bytes=766 sha256_16=c6756d60083dc3cb matches_dist=true
+Muse2API Studio v2.4.3 package integrity 2026-12-25T07:23:02.296Z
+exe bytes=251267072 mtime=2026-12-25T07:22:55.999Z
+asar dist/assets/index-C5aj_jsG.js bytes=971222 sha256_16=09e5c8fb046b90bc matches_dist=true
+asar dist/assets/index-CG_fmY0X.css bytes=102918 sha256_16=d36b844fb5c8445b matches_dist=true
+asar dist/index.html bytes=766 sha256_16=0524ed8f31f6a782 matches_dist=true
 asar electron/main.cjs bytes=50210 sha256_16=7df166caddffafbb matches_source=true
 asar electron/preload.cjs bytes=3784 sha256_16=30405badf9732214 matches_source=true
 resources/backend/app.py bytes=218837 sha256_16=525a6ed2a910c2cc matches_source=true
@@ -26,9 +26,9 @@ bundle marker image-clean-notice=true
 bundle marker copy_requested_conflict=true
 bundle marker muse2api_canvas_video_drafts=true
 bundle marker draftVideoId=true
-removed marker video-action-extend absent=true
-removed marker video-action-edit absent=true
-removed marker c-video-action absent=true
+bundle marker video-action-extend=true
+bundle marker video-action-edit=true
+css marker .c-video-action=true
 css marker .c-video-ref-preview=true
 css marker .c-v2v-note=true
 css marker .c-clean-notice=true

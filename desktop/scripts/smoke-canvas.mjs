@@ -146,8 +146,8 @@ const mock = http.createServer(async (req, res) => {
   m = /^\/v1\/videos\/(vid_mock_\d+)$/.exec(p);
   if (m && req.method === 'GET') {
     const videoReq = captured.videos[Number(m[1].split('_').pop()) - 1] || {};
-    // v2.4.2: the canvas only submits edit for 视频生视频; any other mode would be a regression (asserted below).
-    const resultUrl = videoReq.video_mode === 'edit' ? '/v1/media/mock-video-edited.mp4' : '/v1/media/mock-video.mp4';
+    // 视频生视频 keeps both backend modes: edit renders an edited clip, extend renders a longer continuation clip.
+    const resultUrl = videoReq.video_mode === 'extend' ? '/v1/media/mock-video-extended.mp4' : videoReq.video_mode === 'edit' ? '/v1/media/mock-video-edited.mp4' : '/v1/media/mock-video.mp4';
     return json(res, 200, { id: m[1], status: 'succeeded', progress: 100, result: { url: resultUrl, bytes: fs.statSync(demoReel).size } });
   }
 
@@ -155,7 +155,7 @@ const mock = http.createServer(async (req, res) => {
   if (p === '/v1/media/mock-edit.png') return serveBuffer(req, res, 'image/png', fs.readFileSync(editResultPng));
   if (/^\/v1\/media\/mock-(?:edit-)?batch-\d+\.png$/.test(p)) return serveBuffer(req, res, 'image/png', fs.readFileSync(p.includes('edit') ? editResultPng : genResultPng));
   if (p === '/v1/media/mock-video.mp4') return serveBuffer(req, res, 'video/mp4', fs.readFileSync(demoReel));
-  if (p === '/v1/media/mock-video-edited.mp4') return serveBuffer(req, res, 'video/mp4', fs.readFileSync(demoReel));
+  if (p === '/v1/media/mock-video-edited.mp4' || p === '/v1/media/mock-video-extended.mp4') return serveBuffer(req, res, 'video/mp4', fs.readFileSync(demoReel));
   json(res, 404, { detail: 'mock backend: unhandled ' + req.method + ' ' + p });
 });
 await new Promise((resolve) => mock.listen(18610, '127.0.0.1', resolve));
@@ -194,7 +194,9 @@ try {
   const worldStyle = () => page.locator('.canvas-world').getAttribute('style');
   const shellClass = () => page.locator('[data-testid="page-canvas"]').getAttribute('class');
   async function waitStatus(type, status, timeout = 20000) {
-    await page.waitForFunction(({ sel, status }) => document.querySelector(sel)?.getAttribute('data-node-status') === status, { sel: nodeSel(type), status }, { timeout });
+    // Local mock tasks can finish between two polls. When callers wait for 'running' to confirm submission,
+    // accept an already-finished state too; the following waitIdle() assertion still requires a real success.
+    await page.waitForFunction(({ sel, status }) => { const s = document.querySelector(sel)?.getAttribute('data-node-status'); return s === status || (status === 'running' && (s === 'success' || s === 'error')); }, { sel: nodeSel(type), status }, { timeout });
   }
   async function waitIdle(type, timeout = 25000) {
     await page.waitForFunction((sel) => { const s = document.querySelector(sel)?.getAttribute('data-node-status'); return s === 'success' || s === 'error'; }, nodeSel(type), { timeout });
@@ -686,8 +688,8 @@ async function waitSaved(timeout = 6000) {
   await shot('canvas-17-image-copy-clean-policy-1440.png');
   console.log('PASS: poster-copy + product-detail prompt keeps requested clean_output=true on the wire, shows live heads-up, and renders backend receipt effective=false (copy_requested_conflict)');
 
-  // B. Video node → 视频生视频 with a local reference clip. v2.4.2: 编辑原片 is the ONLY behavior; the old
-  //    「结尾续拍」 toggle was removed. Upload → background edit → IndexedDB autosave → reload → legacy autosave migration.
+  // B. Video node → 视频生视频 with a local reference clip. v2.4.3 keeps BOTH modes: 编辑原片 (edit) and 结尾续拍 (extend).
+  //    Upload → background edit → IndexedDB autosave → reload → switch to extend → real extend request → persisted action.
   await applyTemplate('image2video', '图生视频');
   await page.setInputFiles('[data-testid="asset-file-input"]', fixtureImage);
   await page.waitForSelector('[data-testid="asset-preview"] img', { timeout: 8000 });
@@ -695,11 +697,12 @@ async function waitSaved(timeout = 6000) {
   assert(await node('video').locator('[data-testid="video-mode-video"]').getAttribute('aria-selected') === 'true', 'video-to-video tab did not activate');
   assert(await node('video').locator('[data-testid="video-result-el"]').count() === 0, 'switching to video-to-video should clear the old clip');
   assert(await node('video').locator('[data-testid="video-size"]').inputValue() === 'auto' && await node('video').locator('[data-testid="video-size"]').isDisabled(), 'video-to-video should follow the reference frame');
-  assert(await node('video').locator('[data-testid^="video-action-"]').count() === 0 && await node('video').locator('.c-video-action').count() === 0, 'v2.4.2 must not render an edit/extend action toggle');
-  const editOnlyNote = await node('video').locator('[data-testid="video-v2v-note"]').innerText();
-  assert(editOnlyNote.includes('不续拍') && editOnlyNote.includes('最终成片时长'), 'edit-only note should state no continuation and explain the duration: ' + editOnlyNote);
-  assert((await node('video').locator('[data-testid="run-video"]').innerText()).includes('编辑视频'), 'run button should say 编辑视频 in video-to-video mode');
-  assert((await node('video').locator('[data-testid="node-status"]').innerText()).includes('视频编辑'), 'idle status should say 视频编辑 in video-to-video mode');
+  assert(await node('video').locator('[data-testid="video-action-edit"]').count() === 1 && await node('video').locator('[data-testid="video-action-extend"]').count() === 1 && await node('video').locator('.c-video-action').count() === 1, 'both 编辑原片 and 结尾续拍 action buttons must be present');
+  assert(await node('video').locator('[data-testid="video-action-edit"]').getAttribute('aria-pressed') === 'true' && await node('video').locator('[data-testid="video-action-extend"]').getAttribute('aria-pressed') === 'false', 'edit should be the default video-to-video action');
+  const editModeNote = await node('video').locator('[data-testid="video-v2v-note"]').innerText();
+  assert(editModeNote.includes('不续拍') && editModeNote.includes('时长是最终成片时长'), 'edit note should say it rewrites the clip and that duration is the final clip length: ' + editModeNote);
+  assert((await node('video').locator('[data-testid="run-video"]').innerText()).includes('编辑视频'), 'run button should say 编辑视频 in edit mode');
+  assert((await node('video').locator('[data-testid="node-status"]').innerText()).includes('视频编辑'), 'idle status should say 视频编辑 in edit mode');
   const reelBytes = fs.readFileSync(demoReel);
   await page.setInputFiles(`${nodeSel('video')} [data-testid="video-ref-file-input"]`, demoReel);
   await page.waitForFunction((sel) => { const v = document.querySelector(sel); return Boolean(v && /^data:video\/mp4;base64,/.test(v.getAttribute('src') || '') && v.readyState >= 1); }, `${nodeSel('video')} [data-testid="video-ref-preview-el"]`, { timeout: 15000 });
@@ -727,48 +730,40 @@ async function waitSaved(timeout = 6000) {
   const autosaveWithVideo = await page.evaluate(() => localStorage.getItem('muse2api_canvas_v1'));
   assert(!autosaveWithVideo.includes('data:video'), 'localStorage autosave must never inline the reference clip data URL');
   const savedVideoNode = JSON.parse(autosaveWithVideo).nodes.find((n) => n.id === videoNodeId);
-  assert(savedVideoNode.mode === 'video' && !('videoAction' in savedVideoNode) && typeof savedVideoNode.draftVideoId === 'string' && !('draftVideo' in savedVideoNode), 'video node autosave should persist mode + draftVideoId only (no edit/extend action state)');
+  assert(savedVideoNode.mode === 'video' && savedVideoNode.videoAction === 'edit' && typeof savedVideoNode.draftVideoId === 'string' && !('draftVideo' in savedVideoNode), 'video node autosave should persist mode/action + draftVideoId only');
   await page.click('[data-testid="canvas-fit"]'); await sleep(550);
   await shot('canvas-18-video-to-video-edit-1440.png');
-  console.log('PASS: video-to-video shows edit only (no action toggle) → local clip uploaded, duration follows reference, videos[] bytes exact, video_mode=edit (no size/images), new clip rendered, autosave keeps only mode + draftVideoId');
+  console.log('PASS: video-to-video exposes both 编辑原片 and 结尾续拍 → edit is default, note distinguishes final clip length → local clip uploaded, videos[] bytes exact, video_mode=edit (no size/images), edited clip rendered, autosave keeps mode/action + draftVideoId');
 
-  // Simulate a v2.4 autosave: the node still carries videoAction=extend and its old result was an extend clip.
-  // v2.4.2 must ignore the stale node choice (never send extend again) but keep labelling the historical clip honestly.
-  await page.evaluate((id) => {
-    const key = 'muse2api_canvas_v1'; const raw = JSON.parse(localStorage.getItem(key));
-    const n = raw.nodes.find((x) => x.id === id); n.videoAction = 'extend'; if (n.result) n.result.videoAction = 'extend';
-    localStorage.setItem(key, JSON.stringify(raw));
-  }, videoNodeId);
-  await sleep(150);
   await page.reload();
   await page.waitForSelector('[data-testid="page-canvas"] [data-node-type="video"]', { timeout: 30000 });
   await page.waitForFunction((sel) => { const v = document.querySelector(sel); return Boolean(v && /^data:video\/mp4;base64,/.test(v.getAttribute('src') || '') && v.readyState >= 1); }, `${nodeSel('video')} [data-testid="video-ref-preview-el"]`, { timeout: 20000 });
   await sleep(700);
   assert(await node('video').locator('[data-testid="video-mode-video"]').getAttribute('aria-selected') === 'true', 'video-to-video mode was not restored after reload');
   assert((await node('video').locator('[data-testid="video-result-el"]').getAttribute('src')).includes('/v1/media/mock-video-edited.mp4'), 'edited clip result was not restored after reload');
-  assert(await node('video').locator('[data-testid^="video-action-"]').count() === 0, 'reloading a v2.4 autosave must not bring back the removed action toggle');
-  const legacyCaption = await node('video').locator('.c-result-caption').innerText();
-  assert(legacyCaption.includes('续拍原片（旧版记录）') && !legacyCaption.includes('编辑原片'), 'historical extend media must stay labelled as a legacy record: ' + legacyCaption);
-  const migratedNode = await page.evaluate((id) => JSON.parse(localStorage.getItem('muse2api_canvas_v1')).nodes.find((x) => x.id === id), videoNodeId);
-  assert(!('videoAction' in migratedNode), 'normalising an old autosave should drop the stale node-level videoAction');
-  console.log('PASS: reload restores video-to-video mode, edited result and the locally uploaded reference clip from IndexedDB; v2.4 videoAction=extend on the node is dropped and its old clip stays labelled 续拍原片（旧版记录）');
+  assert(await node('video').locator('[data-testid="video-action-edit"]').getAttribute('aria-pressed') === 'true' && await node('video').locator('[data-testid="video-action-extend"]').count() === 1, 'edit action and the 结尾续拍 option must both survive reload');
+  console.log('PASS: reload restores video-to-video mode, the edit action, the edited result and the locally uploaded reference clip from IndexedDB');
 
-  // Running the migrated node again must always send video_mode=edit, even though the old autosave asked for extend.
-  const videosBeforeLegacyRun = captured.videos.length;
+  await node('video').locator('[data-testid="video-action-extend"]').click(); await sleep(320);
+  assert(await node('video').locator('[data-testid="video-action-extend"]').getAttribute('aria-pressed') === 'true' && await node('video').locator('[data-testid="video-action-edit"]').getAttribute('aria-pressed') === 'false', 'extend action did not activate');
+  const extendNote = await node('video').locator('[data-testid="video-v2v-note"]').innerText();
+  assert(extendNote.includes('新增的续拍时长') && extendNote.includes('最终成片 = 原片 + 续拍'), 'extend note should explain that selected duration is added after the original clip: ' + extendNote);
+  assert((await node('video').locator('[data-testid="run-video"]').innerText()).includes('续拍视频'), 'run button should say 续拍视频 in extend mode');
+  const videosBeforeExtend = captured.videos.length;
   await node('video').locator('[data-testid="run-video"]').click();
   await waitStatus('video', 'running', 3000);
-  assert(await waitIdle('video') === 'success', 'video edit after legacy autosave failed');
-  assert(captured.videos.length === videosBeforeLegacyRun + 1, 're-running the migrated node did not POST /v1/videos exactly once');
-  const legacyRerunReq = captured.videos[captured.videos.length - 1];
-  assert(legacyRerunReq.video_mode === 'edit' && legacyRerunReq.videos?.length === 1 && Buffer.from(legacyRerunReq.videos[0].split(',')[1], 'base64').equals(reelBytes) && legacyRerunReq.prompt === EDIT_PROMPT, 'old videoAction=extend leaked into the request: ' + JSON.stringify({ mode: legacyRerunReq.video_mode, prompt: legacyRerunReq.prompt }));
-  assert(captured.videos.filter((v) => v.video_mode && v.video_mode !== 'edit').length === 0, 'canvas must never send extend again');
-  assert((await node('video').locator('[data-testid="video-result-el"]').getAttribute('src')).includes('/v1/media/mock-video-edited.mp4'), 're-run should render the edited clip');
-  const rerunCaption = await node('video').locator('.c-result-caption').innerText();
-  assert(rerunCaption.includes('编辑原片') && !rerunCaption.includes('旧版记录'), 'new result after re-run should be labelled 编辑原片: ' + rerunCaption);
-  await page.waitForFunction((id) => { try { const n = JSON.parse(localStorage.getItem('muse2api_canvas_v1')).nodes.find((x) => x.id === id); return n?.result?.videoAction === 'edit' && n?.run?.status === 'success'; } catch (_) { return false; } }, videoNodeId, { timeout: 8000 });
-  const savedAfterRerun = await page.evaluate((id) => JSON.parse(localStorage.getItem('muse2api_canvas_v1')).nodes.find((x) => x.id === id), videoNodeId);
-  assert(!('videoAction' in savedAfterRerun) && savedAfterRerun.result?.videoAction === 'edit', 're-run autosave should hold no node-level action and record the result as edit');
-  console.log('PASS: re-running a migrated v2.4 autosave ignores videoAction=extend → sends edit only with byte-exact reference → new result labelled 编辑原片; no extend request exists in the whole run');
+  assert(await waitIdle('video') === 'success', 'video extend failed');
+  assert(captured.videos.length === videosBeforeExtend + 1, 'video extend did not POST /v1/videos exactly once');
+  const extendReq = captured.videos[captured.videos.length - 1];
+  assert(extendReq.video_mode === 'extend' && extendReq.videos?.length === 1 && Buffer.from(extendReq.videos[0].split(',')[1], 'base64').equals(reelBytes) && extendReq.prompt === EDIT_PROMPT && Number(extendReq.duration) === Number(probedDuration), 'video extend payload wrong: ' + JSON.stringify({ mode: extendReq.video_mode, prompt: extendReq.prompt, duration: extendReq.duration }));
+  assert(!('size' in extendReq) && !('images' in extendReq), 'video extend must omit size/images and only send the reference video');
+  const extendResultSrc = await node('video').locator('[data-testid="video-result-el"]').getAttribute('src');
+  assert(extendResultSrc.includes('/v1/media/mock-video-extended.mp4'), 'extend result should be the extended clip: ' + extendResultSrc);
+  assert((await node('video').locator('.c-result-caption').innerText()).includes('续拍原片'), 'extend caption should name the actual action');
+  await page.waitForFunction((id) => { try { const n = JSON.parse(localStorage.getItem('muse2api_canvas_v1')).nodes.find((x) => x.id === id); return n?.result?.videoAction === 'extend' && n?.result?.url?.includes('/v1/media/mock-video-extended.mp4') && n?.run?.status === 'success'; } catch (_) { return false; } }, videoNodeId, { timeout: 8000 });
+  const savedExtendedNode = await page.evaluate((id) => JSON.parse(localStorage.getItem('muse2api_canvas_v1')).nodes.find((x) => x.id === id), videoNodeId);
+  assert(savedExtendedNode.videoAction === 'extend' && savedExtendedNode.result?.videoAction === 'extend', 'extend action and its result should be autosaved as extend');
+  console.log('PASS: switching to 结尾续拍 keeps the reference clip, explains 成片=原片+续拍, sends video_mode=extend (videos[] byte-exact, no size/images), renders the extended clip and persists action=extend');
 
   // C. Chain: first video node result → downstream video node's typed video input, read back via the loopback-only video IPC.
   await page.click('[data-testid="canvas-add-video"]'); await sleep(950);
@@ -782,8 +777,9 @@ async function waitSaved(timeout = 6000) {
   assert(await page.locator(`[data-testid="canvas-edge"][data-to-node="${secondVideoId}"][data-to-port="video"]`).count() === 1, 'video output did not connect to the second video node 参考视频输入');
   await secondVideo.locator('[data-testid="video-mode-video"]').click(); await sleep(450);
   const boundVideoSel = `${nodeSel('video')}[data-node-id="${secondVideoId}"] [data-testid="video-ref-preview-el"]`;
-  await page.waitForFunction((sel) => { const v = document.querySelector(sel); return Boolean(v && (v.getAttribute('src') || '').includes('/v1/media/mock-video-edited.mp4') && v.readyState >= 1); }, boundVideoSel, { timeout: 15000 });
-  assert(await secondVideo.locator('[data-testid="bound-video-ref-preview"]').count() === 1, 'upstream edited clip preview is not wired into downstream video input');
+  await page.waitForFunction((sel) => { const v = document.querySelector(sel); return Boolean(v && (v.getAttribute('src') || '').includes('/v1/media/mock-video-extended.mp4') && v.readyState >= 1); }, boundVideoSel, { timeout: 15000 });
+  assert(await secondVideo.locator('[data-testid="bound-video-ref-preview"]').count() === 1, 'upstream extended clip preview is not wired into downstream video input');
+  assert(await secondVideo.locator('[data-testid="video-action-edit"]').getAttribute('aria-pressed') === 'true' && await secondVideo.locator('[data-testid="video-action-extend"]').count() === 1, 'downstream video node should default to edit and still offer extend');
   const chainPrompt = '把这段视频改成暖金色夕阳色调，保持镜头运动与主体动作不变';
   await secondVideo.locator('[data-testid="draft-prompt"]').fill(chainPrompt); await sleep(300);
   const videosBeforeChain = captured.videos.length;
@@ -795,7 +791,6 @@ async function waitSaved(timeout = 6000) {
   assert(Buffer.from(chainReq.videos[0].split(',')[1], 'base64').equals(reelBytes), 'generated upstream clip was not read back byte-exact through media:video-data-url');
   assert((await secondVideo.locator('[data-testid="video-result-el"]').getAttribute('src')).includes('/v1/media/mock-video-edited.mp4'), 'chained video edit result missing');
   assert((await secondVideo.locator('.c-result-caption').innerText()).includes('编辑原片'), 'chained result should be labelled 编辑原片');
-  assert(await secondVideo.locator('[data-testid^="video-action-"]').count() === 0, 'downstream video node should also expose no action toggle');
   await page.click('[data-testid="canvas-fit"]'); await sleep(550);
   await shot('canvas-19-video-to-video-chain-1440.png');
   console.log('PASS: generated video → downstream typed video port → read via loopback-only media:video-data-url → second video edit (videos[] byte-exact, video_mode=edit) → rendered');

@@ -147,18 +147,27 @@ try {
   if (canvasInfo.imageBatch !== '1' || canvasInfo.imageBatchSummary !== '单张 · 1 次生成' || canvasInfo.imageBatchOptions.join('|') !== '1 张 · 单张|2 张 · 批量|3 张 · 批量|4 张 · 批量|6 张 · 批量|8 张 · 批量') throw new Error('packaged batch image controls missing/wrong: ' + JSON.stringify({ batch: canvasInfo.imageBatch, summary: canvasInfo.imageBatchSummary, options: canvasInfo.imageBatchOptions }));
   if (canvasInfo.worldWillChange !== 'auto') throw new Error('packaged canvas still pins the world layer as a pre-rasterised compositor layer: ' + canvasInfo.worldWillChange);
   console.log('packaged canvas: zoom world layer will-change=' + canvasInfo.worldWillChange + ', batch selector default=' + canvasInfo.imageBatch + ' (' + canvasInfo.imageBatchSummary + ') — PASS');
-  // v2.4.2: 视频生视频 must expose only 编辑原片. Enter that mode in the packaged renderer and confirm no action toggle exists.
+  // v2.4.3: 视频生视频 keeps BOTH modes (编辑原片 / 结尾续拍). Enter that mode in the packaged renderer and verify both work.
   await page.locator('.canvas-node[data-node-type="video"] [data-testid="video-mode-video"]').click();
   await page.waitForTimeout(420);
-  const editOnlyInfo = await page.evaluate(() => ({
-    actionControls: document.querySelectorAll('[data-testid^="video-action-"]').length,
-    actionSegments: document.querySelectorAll('.c-video-action').length,
-    note: document.querySelector('[data-testid="video-v2v-note"]')?.textContent?.trim() || '',
-    runLabel: document.querySelector('.canvas-node[data-node-type="video"] [data-testid="run-video"]')?.textContent?.trim() || '',
-    refInput: Boolean(document.querySelector('.canvas-node[data-node-type="video"] [data-testid="video-ref-file-input"]')),
-  }));
-  if (editOnlyInfo.actionControls !== 0 || editOnlyInfo.actionSegments !== 0 || !editOnlyInfo.refInput || !editOnlyInfo.note.includes('不续拍') || !editOnlyInfo.note.includes('最终成片时长') || !editOnlyInfo.runLabel.includes('编辑视频')) throw new Error('packaged 视频生视频 is not edit-only: ' + JSON.stringify(editOnlyInfo));
-  console.log('packaged canvas: 视频生视频 edit-only (no 结尾续拍 toggle, reference input kept, run=编辑视频) — PASS');
+  const readV2V = () => page.evaluate(() => {
+    const node = document.querySelector('.canvas-node[data-node-type="video"]');
+    return {
+      actionControls: [...(node?.querySelectorAll('[data-testid^="video-action-"]') || [])].map((el) => ({ id: el.dataset.testid, pressed: el.getAttribute('aria-pressed') })),
+      actionSegments: node?.querySelectorAll('.c-video-action').length ?? -1,
+      note: node?.querySelector('[data-testid="video-v2v-note"]')?.textContent?.trim() || '',
+      runLabel: node?.querySelector('[data-testid="run-video"]')?.textContent?.trim() || '',
+      status: node?.querySelector('[data-testid="node-status"]')?.textContent?.trim() || '',
+      refInput: Boolean(node?.querySelector('[data-testid="video-ref-file-input"]')),
+    };
+  });
+  const editInfo = await readV2V();
+  if (editInfo.actionControls.length !== 2 || editInfo.actionControls[0].id !== 'video-action-edit' || editInfo.actionControls[0].pressed !== 'true' || editInfo.actionControls[1].id !== 'video-action-extend' || editInfo.actionControls[1].pressed !== 'false' || editInfo.actionSegments !== 1 || !editInfo.refInput || !editInfo.note.includes('不续拍') || !editInfo.note.includes('最终成片时长') || !editInfo.runLabel.includes('编辑视频') || !editInfo.status.includes('视频编辑')) throw new Error('packaged 视频生视频 edit mode missing/wrong: ' + JSON.stringify(editInfo));
+  await page.locator('.canvas-node[data-node-type="video"] [data-testid="video-action-extend"]').click();
+  await page.waitForTimeout(360);
+  const extendInfo = await readV2V();
+  if (extendInfo.actionControls.length !== 2 || extendInfo.actionControls[0].pressed !== 'false' || extendInfo.actionControls[1].pressed !== 'true' || !extendInfo.note.includes('新增的续拍时长') || !extendInfo.note.includes('最终成片 = 原片 + 续拍') || !extendInfo.runLabel.includes('续拍视频') || !extendInfo.status.includes('视频续拍')) throw new Error('packaged 视频生视频 extend mode missing/wrong: ' + JSON.stringify(extendInfo));
+  console.log('packaged canvas: 视频生视频 dual-mode PASS — 编辑原片 is default (run=编辑视频, final clip length) and 结尾续拍 switches to run=续拍视频 with 成片=原片+续拍 explanation');
   const blocked = await page.evaluate(() => window.museDesktop.readMediaDataUrl('/admin/status'));
   if (blocked?.ok !== false) throw new Error('media:data-url allowlist did not reject non-media path');
   console.log('packaged canvas bridge: media:data-url rejects non-media path ->', JSON.stringify(blocked));

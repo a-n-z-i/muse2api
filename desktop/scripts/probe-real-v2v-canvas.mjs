@@ -2,9 +2,9 @@
  *
  * Guarded by MUSE_REAL_PROBE=1 because it consumes real Muse video quota. It launches the packaged exe with a
  * throw-away Electron profile (accounts copied by the app's normal migration), drives the real canvas UI:
- * add 视频生成 → 视频生视频 → 上传参考视频 → 编辑原片 (edit only since v2.4.2; the removed 结尾续拍 toggle
- * must not be present), and records the real backend receipts + extracted frames. The real user's canvas autosave
- * is never opened by this probe. Historical v2.4 edit+extend receipts remain in real-canvas-v2v-2026-12-25.json.
+ * add 视频生成 → 视频生视频 → 上传参考视频 → 编辑原片 (edit) → 结尾续拍 (extend), and records the real backend
+ * receipts + extracted frames. Both modes are retained (v2.4.3 restored the extend entry after an accidental removal).
+ * The real user's canvas autosave is never opened by this probe.
  *
  * Run: MUSE_REAL_PROBE=1 node scripts/probe-real-v2v-canvas.mjs
  */
@@ -38,6 +38,7 @@ const sha256 = (p) => crypto.createHash('sha256').update(fs.readFileSync(p)).dig
 const nowIso = () => new Date().toISOString();
 
 const EDIT_PROMPT = '把参考视频整体调成暖金色夕阳色调：给画面加入柔和的金色夕阳光与温暖高光，保留两只透明玻璃杯的主体、桌面背景构图、缓慢推近的镜头运动与节奏不变；这是编辑原片，不要续拍或新增场景。';
+const EXTEND_PROMPT = '接着参考视频的最后一帧继续往下拍：镜头保持同样缓慢的推近速度，玻璃杯与桌面构图延续，杯中茶水表面出现轻微涟漪，影调保持暖金色夕阳不变；这是续拍延长，不要重新开始或重复原片已有的内容。';
 
 function probeVideo(file) {
   const r = spawnSync(ffmpeg, ['-hide_banner', '-i', file], { encoding: 'utf8' });
@@ -62,7 +63,7 @@ const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'muse-real-v2v-probe-')
 const env = { ...process.env, MUSE_DESKTOP_CLOSE_TO_TRAY: '0', MUSE_DESKTOP_USER_DATA: profileDir };
 delete env.MUSE_DESKTOP_DEMO; delete env.ELECTRON_RUN_AS_NODE;
 const evidence = {
-  tested_at: nowIso(), purpose: 'Real packaged desktop canvas end-to-end (v2.4.2+): local reference upload → 视频生视频 edit only, no 结尾续拍 toggle (real Muse accounts, real quota)',
+  tested_at: nowIso(), purpose: 'Real packaged desktop canvas end-to-end: local reference upload → 视频生视频 edit → 结尾续拍 extend (real Muse accounts, real quota; both modes kept in v2.4.3)',
   guard: 'throw-away Electron profile; real user canvas autosave untouched',
   reference: { path: refVideo, bytes: fs.statSync(refVideo).size, sha256: sha256(refVideo), probe: probeVideo(refVideo) },
   runs: [],
@@ -104,12 +105,15 @@ try {
   await sleep(900);
   const probed = await video.locator('[data-testid="video-duration"]').inputValue();
   evidence.ui = { tabs_present: await video.locator('[data-testid^="video-mode-"]').count(), probed_duration_s: Number(probed), ref_preview_ready: true, action_controls: await video.locator('[data-testid^="video-action-"]').count() };
-  if (evidence.ui.action_controls !== 0) throw new Error('removed 视频生视频 action toggle is still rendered: ' + evidence.ui.action_controls);
+  if (evidence.ui.action_controls !== 2) throw new Error('视频生视频 must expose both action buttons: ' + evidence.ui.action_controls);
   console.log('local reference preview ready; duration select =', probed, 's');
   await page.click('[data-testid="canvas-fit"]'); await sleep(650);
 
-  async function runEditStage(promptText, shotName, frameOffsets) {
-    const action = 'edit';
+  async function runStage(action, promptText, shotName, frameOffsets) {
+    await video.locator(`[data-testid="video-action-${action}"]`).click();
+    await sleep(400);
+    const actionPressed = await video.locator(`[data-testid="video-action-${action}"]`).getAttribute('aria-pressed');
+    if (actionPressed !== 'true') throw new Error('action toggle not selected: ' + action);
     await video.locator('[data-testid="draft-prompt"]').fill(promptText);
     await sleep(450);
     const started = Date.now(); const startedAt = nowIso();
@@ -144,8 +148,9 @@ try {
       output: { filename, bytes: fs.statSync(mediaPath).size, sha256: sha256(mediaPath), sha256_first16: sha256(mediaPath).slice(0, 16), identical_to_reference: sha256(mediaPath) === sha256(refVideo), ...probe, frames },
     };
     console.log(`[${action}] DONE wall=${out.wall_seconds}s task=${task.id} status=${task.status} account=${task.account} output=${out.output.bytes}B ${probe.width}x${probe.height} ${probe.duration_s}s codec=${probe.video_codec}`);
-    if (!String(task.api_prompt || '').includes('不要接着它往下拍')) throw new Error('[edit] backend task does not carry the edit instruction');
-    console.log('[edit] api_prompt contains edit instruction= true');
+    const expectedMagic = action === 'extend' ? '无缝往下拍' : '不要接着它往下拍';
+    if (!String(task.api_prompt || '').includes(expectedMagic)) throw new Error(`[${action}] backend task does not carry the expected instruction`);
+    console.log(`[${action}] api_prompt contains expected instruction= true`);
     await page.click('[data-testid="canvas-fit"]'); await sleep(500);
     await page.evaluate(() => { document.querySelectorAll('video').forEach((v) => { try { v.pause(); v.currentTime = 0.2; } catch (_) {} }); }).catch(() => {});
     await sleep(900);
@@ -153,7 +158,8 @@ try {
     return out;
   }
 
-  evidence.runs.push(await runEditStage(EDIT_PROMPT, 'canvas-20-real-video-edit-packaged-1440.png', [0.2, 4.0]));
+  evidence.runs.push(await runStage('edit', EDIT_PROMPT, 'canvas-20-real-video-edit-packaged-1440.png', [0.2, 4.0]));
+  evidence.runs.push(await runStage('extend', EXTEND_PROMPT, 'canvas-21-real-video-extend-packaged-1440.png', [0.2, 2.5]));
   evidence.renderer_errors = errors;
   evidence.finished_at = nowIso();
   if (errors.length) code = 2;
@@ -161,7 +167,7 @@ try {
   evidence.error = String(e && e.message || e); evidence.finished_at = nowIso(); code = 1;
   console.error('REAL CANVAS V2V PROBE FAILED:', evidence.error);
 } finally {
-  const out = path.join(evidenceDir, 'real-canvas-v2v-edit-only-2026-12-25.json');
+  const out = path.join(evidenceDir, 'real-canvas-v2v-2026-12-25.json');
   fs.writeFileSync(out, JSON.stringify(evidence, null, 2) + '\n', 'utf8');
   console.log('evidence:', out);
   if (app) await app.close().catch(() => {});

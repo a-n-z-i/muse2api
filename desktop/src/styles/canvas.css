@@ -688,7 +688,9 @@
 .c-result-warning { display: flex; align-items: flex-start; gap: 5px; color: #e2ad55; font-size: 9px; line-height: 1.5; }
 .c-result-warning svg { flex: 0 0 auto; margin-top: 1px; }
 
-/* ---------- v2.4: video-to-video on the video node (v2.4.2: 编辑原片 only, 结尾续拍 removed) ---------- */
+/* ---------- v2.4: video-to-video (edit / extend) on the video node ---------- */
+.c-segment.c-video-action { background: #0b1119; border-color: rgba(72, 217, 173, 0.18); }
+.c-segment.c-video-action button { font-size: 10px; gap: 3px; }
 .c-video-ref-preview { height: 124px; border-color: rgba(72, 217, 173, 0.28); }
 .c-video-ref-preview video { display: block; width: 100%; height: 100%; object-fit: cover; background: #050811; }
 .c-video-ref-preview .c-ref-caption { bottom: 30px; padding: 14px 8px 4px; pointer-events: none; background: linear-gradient(180deg, transparent, rgba(4, 7, 15, 0.82)); }

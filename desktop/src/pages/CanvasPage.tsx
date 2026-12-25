@@ -1153,9 +1153,10 @@ export function CanvasPage() {
     const mode = snapshot.mode;
     const fromImage = mode === 'image';
     const fromVideo = mode === 'video';
-    // 视频生视频只有「编辑原片」一种行为：v2.4.2 起移除了会叠加原片时长的「结尾续拍」。
-    const what = fromVideo ? '编辑要求' : fromImage ? '运动描述' : '视频提示词';
-    const failLabel = fromVideo ? '视频编辑失败' : fromImage ? '图生视频失败' : '视频生成失败';
+    // 视频生视频两种方式：edit 直接改写原片（时长=最终成片时长）；extend 从原片结尾续拍（成片=原片+新增）。
+    const action: 'edit' | 'extend' = snapshot.videoAction === 'extend' ? 'extend' : 'edit';
+    const what = fromVideo ? (action === 'extend' ? '续拍要求' : '编辑要求') : fromImage ? '运动描述' : '视频提示词';
+    const failLabel = fromVideo ? (action === 'extend' ? '视频续拍失败' : '视频编辑失败') : fromImage ? '图生视频失败' : '视频生成失败';
     let prompt = ''; let refs: string[] = []; let videos: string[] = [];
     try {
       prompt = resolvePromptText(snapshot, what);
@@ -1163,14 +1164,14 @@ export function CanvasPage() {
       if (fromVideo) videos = [await resolveVideoReference(snapshot)];
     } catch (e) { markInvalid(id, (e as Error).message); return false; }
     markRunning(id, started, fromVideo
-      ? '正在提交视频编辑任务…'
+      ? (action === 'extend' ? '正在提交视频续拍任务…' : '正在提交视频编辑任务…')
       : fromImage ? '正在提交图生视频任务…' : '正在创建视频任务…');
     try {
       const body: Record<string, unknown> = { model: snapshot.model, prompt, duration: Number(snapshot.duration) || 8 };
-      // Video-to-video omits size so the output keeps the reference clip's own frame; the request is always an edit.
+      // Video-to-video omits size so the output keeps the reference clip's own frame; edit/extend is explicit.
       if (!fromVideo && snapshot.size && snapshot.size !== 'auto') body.size = snapshot.size;
       if (refs.length) body.images = refs;
-      if (fromVideo) { body.videos = videos; body.video_mode = 'edit'; }
+      if (fromVideo) { body.videos = videos; body.video_mode = action; }
       const created = await api<any>('/v1/videos', { method: 'POST', body, timeoutMs: 60000 });
       const taskId = String(created?.id || created?.task_id || '');
       if (!taskId) throw new Error('后端没有返回视频任务 ID');
@@ -1192,8 +1193,8 @@ export function CanvasPage() {
       const bytes = current?.result?.bytes || current?.bytes;
       if (!url) throw new Error('任务已完成，但没有返回视频地址');
       const elapsed = Math.max(1, Math.round((Date.now() - started) / 1000));
-      const doneLabel = fromVideo ? '视频编辑完成' : fromImage ? '图生视频完成' : '视频生成完成';
-      const result: NonNullable<VideoNode['result']> = { url, bytes, taskId, elapsed, note: prompt, sourceMode: mode, ...(fromVideo ? { videoAction: 'edit' as const } : {}) };
+      const doneLabel = fromVideo ? (action === 'extend' ? '视频续拍完成' : '视频编辑完成') : fromImage ? '图生视频完成' : '视频生成完成';
+      const result: NonNullable<VideoNode['result']> = { url, bytes, taskId, elapsed, note: prompt, sourceMode: mode, ...(fromVideo ? { videoAction: action } : {}) };
       commitNodes((prev) => prev.map((n) => (n.id === id ? { ...n, result, run: { status: 'success', startedAt: started, elapsed, taskId, statusText: doneLabel } } : n)));
       qc.invalidateQueries({ queryKey: ['media'] }); qc.invalidateQueries({ queryKey: ['tasks'] }); qc.invalidateQueries({ queryKey: ['status'] });
       return true;

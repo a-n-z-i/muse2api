@@ -61,10 +61,8 @@ export interface VideoResult {
   taskId?: string;
   elapsed?: number;
   note?: string;
-  /** Which video entry produced this clip; 'video' means a reference-clip video-to-video run. */
+  /** Which video entry produced this clip; 'video' also records edit vs extend in videoAction. */
   sourceMode?: 'text' | 'image' | 'video';
-  /** Reference-clip runs always record 'edit'. 'extend' only survives on results saved by v2.4 before the
-   *  结尾续拍 entry was removed; it is kept so old media is still labelled truthfully as a legacy extend. */
   videoAction?: 'edit' | 'extend';
 }
 
@@ -122,8 +120,10 @@ export interface ImageNode extends NodeBase {
 export interface VideoNode extends NodeBase {
   type: 'video';
   model: string;
-  /** text → 文生视频, image → 图生视频（首帧）, video → 视频生视频（只编辑原片，不续拍）. */
+  /** text → 文生视频, image → 图生视频（首帧）, video → 视频生视频（编辑原片 / 结尾续拍）. */
   mode: 'text' | 'image' | 'video';
+  /** Used only in video mode: edit rewrites the reference clip, extend continues from its last frame. */
+  videoAction?: 'edit' | 'extend';
   size: string;
   duration: string;
   draftPrompt: string;
@@ -280,7 +280,7 @@ export const VIDEO_IMAGE_RATIOS = ['auto', ...VIDEO_RATIOS];
 export const VIDEO_DURATIONS = ['4', '5', '6', '8', '10', '15', '20', '30'];
 export const durationLabel = (v: string) => `${v} 秒`;
 export const ratioLabel = (v: string) => (v === 'auto' ? '自动跟随' : v);
-/** Video-to-video follows the reference clip's own frame and rhythm; it always rewrites the clip (edit only). */
+/** Video-to-video follows the reference clip's own frame and rhythm; only edit/extend choice is exposed. */
 export const VIDEO_V2V_RATIOS = ['auto'];
 
 /* Client mirror of app.py image_copy_intent(), used only for a live heads-up under the clean-output switch.
@@ -311,7 +311,7 @@ export function createNode(type: CanvasNodeType, x: number, y: number): CanvasNo
     case 'videoAsset': return { ...base, type };
     case 'chat': return { ...base, type, model: 'muse-spark', stream: true, system: '', systemOpen: false, draft: '', messages: [] };
     case 'image': return { ...base, type, model: 'muse-image-2.0', mode: 'generate', size: '16:9', resolution: DEFAULT_IMAGE_RESOLUTION, customWidth: '3072', customHeight: '1728', batchCount: 1, cleanOutput: true, draftPrompt: '' };
-    case 'video': return { ...base, type, model: 'muse-video-2.0', mode: 'text', size: '16:9', duration: '8', draftPrompt: '' };
+    case 'video': return { ...base, type, model: 'muse-video-2.0', mode: 'text', videoAction: 'edit', size: '16:9', duration: '8', draftPrompt: '' };
     case 'preview': return { ...base, type };
   }
 }
@@ -667,9 +667,7 @@ export function normalizeGraphData(data: any): GraphDoc | null {
     }
     if (merged.type === 'video') {
       if (!['text', 'image', 'video'].includes(merged.mode)) merged.mode = 'text';
-      // v2.4 saved an edit/extend choice on the node. v2.4.2 removed 结尾续拍: drop the stale field so old
-      // autosaves and exported workflows can only run as 编辑原片, never accidentally request extend.
-      delete (merged as any).videoAction;
+      merged.videoAction = merged.videoAction === 'extend' ? 'extend' : 'edit';
       if (!VIDEO_MODELS.some((m) => m.value === merged.model)) merged.model = defaults.model;
       if (!VIDEO_IMAGE_RATIOS.includes(merged.size)) merged.size = defaults.size;
       if (!VIDEO_DURATIONS.includes(String(merged.duration))) merged.duration = defaults.duration;

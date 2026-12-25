@@ -184,7 +184,7 @@ function StatusLine({ node, now }: { node: CanvasNode; now: number }) {
   let label = '就绪';
   if (node.type === 'chat') label = `就绪 · ${node.model}`;
   if (node.type === 'image') label = `就绪 · ${node.mode === 'edit' ? '图像编辑' : '文生图'}`;
-  if (node.type === 'video') label = `就绪 · ${node.mode === 'video' ? '视频编辑' : node.mode === 'image' ? '图生视频' : '文生视频'}`;
+  if (node.type === 'video') label = `就绪 · ${node.mode === 'video' ? (node.videoAction === 'extend' ? '视频续拍' : '视频编辑') : node.mode === 'image' ? '图生视频' : '文生视频'}`;
   return <div className="c-status-line idle" data-testid="node-status"><span className="c-status-dot" /><span>{label}</span></div>;
 }
 
@@ -194,7 +194,7 @@ function RunButton({ node, now, onRun }: { node: CanvasNode; now: number; onRun:
   const seconds = running ? Math.max(0, Math.floor((now - (node.run.startedAt || now)) / 1000)) : 0;
   const label = node.type === 'image'
     ? (running ? `MUSE 正在绘制… ${seconds}s` : node.mode === 'edit' ? '开始编辑图片' : '生成图片')
-    : (running ? `MUSE 正在渲染… ${seconds}s` : node.mode === 'video' ? '编辑视频' : node.mode === 'image' ? '图生视频' : '生成视频');
+    : (running ? `MUSE 正在渲染… ${seconds}s` : node.mode === 'video' ? (node.videoAction === 'extend' ? '续拍视频' : '编辑视频') : node.mode === 'image' ? '图生视频' : '生成视频');
   return (
     <button type="button" className="c-run-btn" onClick={(e) => { e.stopPropagation(); onRun(node.id); }} disabled={running}
       data-testid={`run-${node.type}`} onPointerDown={(e) => e.stopPropagation()}>
@@ -648,6 +648,7 @@ function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPi
   const mode = node.mode;
   const fromImage = mode === 'image';
   const fromVideo = mode === 'video';
+  const action: 'edit' | 'extend' = node.videoAction === 'extend' ? 'extend' : 'edit';
   const ratios = fromVideo ? VIDEO_V2V_RATIOS : fromImage ? VIDEO_IMAGE_RATIOS : VIDEO_RATIOS;
   const durationValue = String(node.duration);
   const durations = VIDEO_DURATIONS.includes(durationValue) ? VIDEO_DURATIONS : [...VIDEO_DURATIONS, durationValue].sort((a, b) => Number(a) - Number(b));
@@ -667,9 +668,11 @@ function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPi
     const rounded = String(Math.min(30, Math.max(4, Math.round(seconds))));
     if (rounded !== String(node.duration)) onUpdate(node.id, { duration: rounded });
   }
-  const promptLabel = fromVideo ? '编辑要求' : fromImage ? '运动描述' : '画面提示词';
+  const promptLabel = fromVideo ? (action === 'extend' ? '续拍内容' : '编辑要求') : fromImage ? '运动描述' : '画面提示词';
   const promptPlaceholder = fromVideo
-    ? '描述要如何修改参考视频，例如：整体改为黑白电影风格，保留主体、构图与镜头运动，不要续拍…（未连接文本节点时使用）'
+    ? (action === 'extend'
+      ? '描述接下来要发生什么，例如：镜头继续缓慢推近，主体保持一致，不重复原片已有内容…（未连接文本节点时使用）'
+      : '描述要如何修改参考视频，例如：整体改为黑白电影风格，保留主体、构图与镜头运动，不要续拍…（未连接文本节点时使用）')
     : fromImage ? '描述首帧画面接下来如何运动…（未连接文本节点时使用）' : '描述镜头运动、主体动作、氛围与时长…（未连接文本节点时使用）';
   return (
     <>
@@ -681,6 +684,14 @@ function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPi
         <button type="button" role="tab" aria-selected={fromVideo} disabled={running} data-testid="video-mode-video"
           className={fromVideo ? 'is-active' : ''} onClick={() => switchMode('video')}><Film size={13} />视频生视频</button>
       </div>
+      {fromVideo ? (
+        <div className="c-segment c-video-action" role="group" aria-label="视频生视频方式">
+          <button type="button" aria-pressed={action === 'edit'} disabled={running} data-testid="video-action-edit"
+            className={action === 'edit' ? 'is-active' : ''} onClick={() => onUpdate(node.id, { videoAction: 'edit' })}>编辑原片 · 不续拍</button>
+          <button type="button" aria-pressed={action === 'extend'} disabled={running} data-testid="video-action-extend"
+            className={action === 'extend' ? 'is-active' : ''} onClick={() => onUpdate(node.id, { videoAction: 'extend' })}>结尾续拍 · 往下接</button>
+        </div>
+      ) : null}
       <div className="c-field-row cols-3">
         <label className="c-field"><FieldLabel>模型</FieldLabel><select className="c-select" value={node.model} disabled={running} data-testid="video-model" onChange={(e) => onUpdate(node.id, { model: e.target.value })}>{VIDEO_MODELS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}</select></label>
         <label className="c-field"><FieldLabel>画幅</FieldLabel><select className="c-select" value={ratios.includes(node.size) ? node.size : 'auto'} disabled={running || (fromVideo && ratios.length === 1)} data-testid="video-size" onChange={(e) => onUpdate(node.id, { size: e.target.value })}>{ratios.map((s) => <option key={s} value={s}>{fromVideo && s === 'auto' ? '跟随原片' : ratioLabel(s)}</option>)}</select></label>
@@ -694,7 +705,9 @@ function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPi
         <div className="c-ref-section">
           <div className="c-label-row"><FieldLabel>参考视频</FieldLabel><span className="c-label-note">{inputs.video?.connected ? '来自上游视频' : '本地上传'}</span></div>
           <RefVideoInput node={node} input={inputs.video} onUpdate={onUpdate} onPickVideo={onPickVideo} label="参考视频" onProbeDuration={probeDuration} />
-          <div className="c-v2v-note" data-testid="video-v2v-note">按编辑要求直接改写参考视频，不续拍；时长是最终成片时长，默认取原片，可手动调整。</div>
+          <div className="c-v2v-note" data-testid="video-v2v-note">{action === 'extend'
+            ? '接着参考视频最后一帧无缝续拍，原片保留在前；所选时长是新增的续拍时长（最终成片 = 原片 + 续拍），默认取原片秒数，可手动调整。'
+            : '按编辑要求直接改写参考视频，不续拍；画幅、构图与节奏跟随原片；时长是最终成片时长，默认取原片，可手动调整。'}</div>
         </div>
       ) : fromImage ? (
         <div className="c-ref-section"><div className="c-label-row"><FieldLabel>起始首帧</FieldLabel><span className="c-label-note">{inputs.image?.connected ? '来自上游图像' : '本地上传'}</span></div>
@@ -704,12 +717,12 @@ function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPi
       {result ? (
         <div className="c-result" data-testid="video-result">
           <video src={mediaUrl(result.url)} controls playsInline preload="metadata" data-testid="video-result-el" />
-          <div className="c-result-caption"><CheckCircle2 size={12} /><span>已保存到媒体库{result.sourceMode === 'video' ? ` · ${result.videoAction === 'extend' ? '续拍原片（旧版记录）' : '编辑原片'}` : ''}{result.elapsed !== undefined ? ` · ${result.elapsed}s` : ''}{result.bytes ? ` · ${formatBytes(result.bytes)}` : ''}</span></div>
+          <div className="c-result-caption"><CheckCircle2 size={12} /><span>已保存到媒体库{result.sourceMode === 'video' ? ` · ${result.videoAction === 'extend' ? '续拍原片' : '编辑原片'}` : ''}{result.elapsed !== undefined ? ` · ${result.elapsed}s` : ''}{result.bytes ? ` · ${formatBytes(result.bytes)}` : ''}</span></div>
         </div>
       ) : running ? (
         <div className="c-result-wait is-live" data-testid="video-progress"><span className="c-result-wait-icon"><LoaderCircle size={24} className="spin" /></span><span className="c-result-wait-title">{fromVideo ? 'MUSE 正在处理参考视频' : 'MUSE 正在渲染视频'}</span><span className="c-result-wait-desc">{node.run.statusText || '正在创建视频任务…'}<br />已等待 {Math.max(0, Math.floor((now - (node.run.startedAt || now)) / 1000))} 秒 · 通常需要 1–3 分钟</span></div>
       ) : node.run.status === 'error' ? null : (
-        <div className="c-result-wait" data-testid="video-empty"><span className="c-result-wait-icon"><Clapperboard size={22} /></span><span className="c-result-wait-title">{fromVideo ? '准备编辑参考视频' : '准备生成第一段视频'}</span><span className="c-result-wait-desc">{fromVideo ? '连接上游生成的视频或上传参考视频，写下编辑要求后运行；成品可继续接到下一个视频节点。' : fromImage ? '连接上游生成的图片或上传首帧，写下运动描述后运行。' : '写下镜头与动作描述后点击下方按钮，成品会自动保存到媒体库。'}</span></div>
+        <div className="c-result-wait" data-testid="video-empty"><span className="c-result-wait-icon"><Clapperboard size={22} /></span><span className="c-result-wait-title">{fromVideo ? `准备${action === 'extend' ? '续拍' : '编辑'}参考视频` : '准备生成第一段视频'}</span><span className="c-result-wait-desc">{fromVideo ? `连接上游生成的视频或上传参考视频，写下${action === 'extend' ? '续拍' : '修改'}要求后运行；成品可继续接到下一个视频节点。` : fromImage ? '连接上游生成的图片或上传首帧，写下运动描述后运行。' : '写下镜头与动作描述后点击下方按钮，成品会自动保存到媒体库。'}</span></div>
       )}
     </>
   );
