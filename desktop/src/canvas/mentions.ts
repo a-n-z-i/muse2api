@@ -104,3 +104,44 @@ export function resolvePromptMentions(text: string, mentions: PromptMention[] | 
   for (const m of used) out = out.split(m.label).join(tokenById.get(m.assetId)!);
   return { text: out, used, missing: [] };
 }
+
+/** Normalize a displayed filename / @label for stale-metadata rebinding. */
+function mentionNameKey(assetName: string): string {
+  return assetName.normalize('NFC').trim().replace(/\s+/g, ' ').replace(/(?:#\d+)+$/, '').toLowerCase();
+}
+
+/**
+ * v3.0.1 self-healing: a prompt mention stores the asset id from the moment it was picked. Replacing or re-uploading
+ * the same file in 图片素材 creates a fresh RefAsset id, leaving the readable `@filename` label valid but its id stale.
+ * Rebind active mentions to a uniquely named current uploaded asset (prefer one already attached) before resolving.
+ */
+export function relinkPromptMentions(text: string, mentions: PromptMention[] | undefined, assets: MentionAsset[], attachedIds: Set<string> = new Set()): { mentions: PromptMention[]; changed: boolean } {
+  let changed = false;
+  const active = new Set(activePromptMentions(text, mentions).map((m) => m.label));
+  const out = (mentions || []).map((m) => {
+    if (!active.has(m.label) || assets.some((a) => a.id === m.assetId && a.kind === m.kind)) return m;
+    const keys = new Set([mentionNameKey(m.name || ''), mentionNameKey(m.label.replace(/^@/, ''))].filter(Boolean));
+    let candidates = assets.filter((a) => a.kind === m.kind && keys.has(mentionNameKey(a.name)));
+    if (!candidates.length) candidates = assets.filter((a) => a.kind === m.kind && keys.has(mentionNameKey(m.label.replace(/^@/, ''))));
+    if (!candidates.length) return m;
+    const chosen = candidates.find((a) => attachedIds.has(a.id)) || candidates[0];
+    changed = true;
+    return { ...m, assetId: chosen.id, kind: chosen.kind, name: chosen.name };
+  });
+  return { mentions: out, changed };
+}
+
+/**
+ * Submission conversion that never blocks on stale/unavailable mentions. Valid mentions become @ImageN/@VideoN;
+ * unavailable ones are degraded to plain filename text (drop the dangling @) while every real attachment still goes.
+ */
+export function resolvePromptMentionsLenient(text: string, mentions: PromptMention[] | undefined, tokenById: Map<string, string>): { text: string; used: PromptMention[]; resolved: PromptMention[]; unresolved: PromptMention[] } {
+  const active = activePromptMentions(text, mentions);
+  let out = text; const resolved: PromptMention[] = []; const unresolved: PromptMention[] = [];
+  for (const m of active) {
+    const token = tokenById.get(m.assetId);
+    if (token) { out = out.split(m.label).join(token); resolved.push(m); }
+    else { out = out.split(m.label).join((m.name || m.label.replace(/^@/, '')).trim()); unresolved.push(m); }
+  }
+  return { text: out, used: active, resolved, unresolved };
+}

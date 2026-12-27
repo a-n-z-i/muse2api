@@ -18,7 +18,7 @@ import {
 } from '../canvas/assets';
 import { CanvasNodeView, type NodeInputStates } from '../canvas/CanvasNode';
 import { CanvasGroupView } from '../canvas/CanvasGroup';
-import { activePromptMentions, collectMentionAssets, resolvePromptMentions } from '../canvas/mentions';
+import { activePromptMentions, collectMentionAssets, relinkPromptMentions, resolvePromptMentionsLenient } from '../canvas/mentions';
 import '../styles/canvas.css';
 import {
   EXPORT_FORMAT, GRAPH_VERSION, GROUP_COLOR_PRESETS, GROUP_MIN_H, GROUP_MIN_W, LIBRARY_ORDER, MAX_UNDO_STEPS,
@@ -1036,6 +1036,19 @@ export function CanvasPage() {
     return node.draftMentions || [];
   }
 
+  /** Persist self-healed mention ids and remove dangling @ markers from the stored readable prompt. */
+  function persistMentionRepair(node: ImageNode | VideoNode, updated: PromptMention[], unresolved: PromptMention[], visibleAfter: string) {
+    const dead = new Set(unresolved.map((m) => m.label));
+    const cleaned = updated.filter((m) => !dead.has(m.label));
+    const incoming = edgesRef.current.find((e) => e.to.node === node.id && e.to.port === 'text');
+    const src = incoming ? nodesRef.current.find((n) => n.id === incoming.from.node) : null;
+    if (incoming && src?.type === 'prompt') {
+      commitNodes((prev) => prev.map((n) => (n.id === src.id && n.type === 'prompt' ? { ...n, text: visibleAfter, mentions: cleaned } : n)));
+    } else if (!incoming && (node.type === 'image' || node.type === 'video')) {
+      commitNodes((prev) => prev.map((n) => (n.id === node.id && (n.type === 'image' || n.type === 'video') ? { ...n, draftPrompt: visibleAfter, draftMentions: cleaned } : n)));
+    }
+  }
+
   /** Stable asset id for an attachment coming from an uploaded 图片素材 / 视频素材 port; generated upstream media has no uploaded id. */
   function uploadedAssetIdAtInput(nodeId: string, port: 'image' | 'video'): string {
     const incoming = edgesRef.current.find((e) => e.to.node === nodeId && e.to.port === port);
@@ -1222,10 +1235,13 @@ export function CanvasPage() {
       const localImages = Array.isArray(snapshot.draftImages) ? snapshot.draftImages.filter((r) => /^data:image\//.test(r.dataUrl || '')) : [];
       const legacy = !localImages.length && snapshot.draftImage?.dataUrl?.startsWith('data:image/') ? [snapshot.draftImage] : [];
       for (const r of [...localImages, ...legacy]) { refs.push(r.dataUrl); imageIds.push(r.id); }
-      // An @ mention of another uploaded canvas image opts it into reference generation. Video/audio mentions are not
-      // silently dropped: they stay unresolved below and block with a readable error before any request.
+      // v3.0.1 self-healing mentions: re-uploaded/replaced files have new ids but the same readable filename.
+      // Rebind stale ids to the current uploaded asset, then auto-include every referenced uploaded image.
+      let linkedChanged = false; let unresolvedMentions: PromptMention[] = []; let visibleAfter = prompt;
       if (usedMentions.length) {
         const registry = collectMentionAssets(nodesRef.current);
+        const linked = relinkPromptMentions(prompt, mentionSource, registry, new Set(imageIds.filter(Boolean)));
+        if (linked.changed) { linkedChanged = true; mentionSource = linked.mentions; usedMentions = activePromptMentions(prompt, mentionSource); }
         const ordered = [...usedMentions].sort((a, b) => prompt.indexOf(a.label) - prompt.indexOf(b.label));
         for (const m of ordered) {
           if (m.kind !== 'image' || imageIds.includes(m.assetId)) continue;
@@ -1239,12 +1255,11 @@ export function CanvasPage() {
       const tokenById = new Map<string, string>();
       imageIds.forEach((assetId, i) => { if (assetId) tokenById.set(assetId, `@Image${i + 1}`); });
       if (usedMentions.length) {
-        const resolved = resolvePromptMentions(prompt, mentionSource, tokenById);
-        if (resolved.missing.length) {
-          const names = resolved.missing.map((m) => m.name || m.label).join('」「');
-          throw new Error(`提示词引用的素材「${names}」不是本次可用的参考图：请确认它仍是画布上已上传的图片（视频/音频请改用视频生成节点），或删除该 @ 引用`);
-        }
+        const resolved = resolvePromptMentionsLenient(prompt, mentionSource, tokenById);
+        unresolvedMentions = resolved.unresolved;
+        for (const m of unresolvedMentions) visibleAfter = visibleAfter.split(m.label).join((m.name || m.label.replace(/^@/, '')).trim());
         prompt = resolved.text;
+        if (linkedChanged || unresolvedMentions.length) persistMentionRepair(snapshot, mentionSource, unresolvedMentions, visibleAfter);
       }
       const mode = snapshot.resolution || '3k';
       if (mode === 'custom') {
@@ -1374,6 +1389,16 @@ export function CanvasPage() {
       prompt = resolvePromptText(snapshot, what);
       mentionSource = promptMentionsFor(snapshot);
       usedMentions = activePromptMentions(prompt, mentionSource);
+      const mentionRegistry = collectMentionAssets(nodesRef.current);
+      let linkedChanged = false; let reconciled = false;
+      // Rebind readable @filename mentions whose stored RefAsset id is stale after 图片素材 was replaced/re-uploaded.
+      const healMentions = () => {
+        if (reconciled || !usedMentions.length) return;
+        reconciled = true;
+        const attached = new Set([...imageIds, ...videoIds].filter(Boolean));
+        const linked = relinkPromptMentions(prompt, mentionSource, mentionRegistry, attached);
+        if (linked.changed) { mentionSource = linked.mentions; usedMentions = activePromptMentions(prompt, mentionSource); linkedChanged = true; }
+      };
       if (fromImage) {
         refs = [await resolveReference(snapshot, '起始首帧')];
         imageIds.push(uploadedAssetIdAtInput(id, 'image') || snapshot.draftImage?.id || '');
@@ -1422,7 +1447,8 @@ export function CanvasPage() {
         const localBytes = local.reduce((sum, r) => sum + (Number(r.size) || 0), 0);
         let extraBytes = 0;
         if (usedMentions.length) {
-          const registry = collectMentionAssets(nodesRef.current);
+          healMentions();
+          const registry = mentionRegistry;
           const byTextOrder = [...usedMentions].sort((a, b) => prompt.indexOf(a.label) - prompt.indexOf(b.label));
           for (const mention of byTextOrder) {
             if (imageIds.includes(mention.assetId) || videoIds.includes(mention.assetId)) continue;
@@ -1442,12 +1468,15 @@ export function CanvasPage() {
       imageIds.forEach((assetId, i) => { if (assetId) tokenById.set(assetId, `@Image${i + 1}`); });
       videoIds.forEach((assetId, i) => { if (assetId) tokenById.set(assetId, `@Video${i + 1}`); });
       if (usedMentions.length) {
-        const resolved = resolvePromptMentions(prompt, mentionSource, tokenById);
-        if (resolved.missing.length) {
-          const names = resolved.missing.map((m) => m.name || m.label).join('」「');
-          throw new Error(`提示词引用的素材「${names}」没有参与本次生成：请确认它仍上传在画布上；全能参考会自动纳入被引用的上传素材，其他方式请先接入对应的参考端口，或删除该 @ 引用`);
-        }
+        healMentions();
+        const rawVisible = prompt;
+        const resolved = resolvePromptMentionsLenient(prompt, mentionSource, tokenById);
         prompt = resolved.text;
+        if (linkedChanged || resolved.unresolved.length) {
+          let visibleAfter = rawVisible;
+          for (const m of resolved.unresolved) visibleAfter = visibleAfter.split(m.label).join((m.name || m.label.replace(/^@/, '')).trim());
+          persistMentionRepair(snapshot, mentionSource, resolved.unresolved, visibleAfter);
+        }
       }
     } catch (e) { markInvalid(id, (e as Error).message); return false; }
     markRunning(id, started, fromVideo

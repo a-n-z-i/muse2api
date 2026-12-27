@@ -88,3 +88,14 @@
 - 未取得上游数值型进度/完成 ETA，也未改动上游 CDP 抓帧通道；进度是后端观测阶段里程碑，非上游百分比。长时生成仍在 `generating` 阶段停留，但阶段文案、轮询与本地秒表真实更新，不会假报快完成。
 - 视频在终态文件落盘前无法显示最终视频帧；只缩短完成检测与呈现延迟。图片批量可逐张实时显示。无独立音频生成任务，音频仅作为参考输入或视频内的 AAC 音轨，随视频播放与原始下载。
 - 本轮 E2E 与单元测试使用 mock/离线，不消耗真实生成额度；多图成像质量的模型服从度、真实上游长任务各阶段触发时点仍以真实任务为准。
+
+
+## v3.0.1 修复：提示词旧 @ 引用不再阻塞生成（2026-12-27）
+
+- **用户截图症状**：图片素材节点已有3张图并接到视频全能参考，但运行报「提示词引用的素材『Gemini_Generated_Image_…jpeg』『小浣熊.png』没有参与本次生成」，预览显示上游失败。
+- **根因**：v2.6/v3 的 `PromptMention` 保存的是选择 @ 时的 `RefAsset.id`。用户在图片素材节点重新上传、替换整组或移除后重建，即使文件名没变，新资产的 id 已不同；旧版只按 id 查找，直接报错阻止整个请求。提示词的可读 `@文件名` 本身仍有效，却被当作失效引用。
+- **修复**：`relinkPromptMentions(text, mentions, assets, attachedIds)` 在每次提交前对仍在文本中的引用做自愈：id 精确存在则保留；否则按规范化文件名/可读标签匹配当前画布已上传的同类资产，优先已附着的当前素材，自动把元数据重绑到新 id 并参与附件映射。全能参考/图像生成继续自动纳入被引用的当前上传图；不能匹配的旧引用由 `resolvePromptMentionsLenient` 去掉悬空 `@`、保留文件名为普通文字，**不再抛错拦生成**。修复结果回写节点元数据与可读文本，后续不再重复失配。
+- **参考图不丢**：附件组装顺序不变——端口/图片素材整组、本地 omni 托盘先全部进入 `images[]`，重绑后的被引用上传图去重追加；最终按真实附件数组生成 `@Image1…`。即使旧引用彻底找不到，当前图片素材节点的全部图片依然一起提交。
+- **回归**：E2E v16（[`evidence/canvas-e2e-v16.txt`](evidence/canvas-e2e-v16.txt)）**exit 0、34 PASS、24图、renderer errors none、CANVAS E2E PASS**。新增断言：图像生成3图成功后真实点击图片素材「替换」重选同名3张，存档中3个 asset id 全部换新而提示词仍是旧可读标签；随后图像编辑提交自动重绑成功，请求 `images[3]` 仍包含当前全部3张的原字节并完成4张变体与下载。旧 v2.6 mention / v3.0 批量实时进度等全部续过。
+
+**v3.0.1 打包/运行**：`npm run typecheck`/`npm run build` exit 0；`npm run dist:dir` exit 0；[`evidence/package-v3.0.1-integrity.txt`](evidence/package-v3.0.1-integrity.txt) **INTEGRITY PASS**：exe 251,267,072 B mtime 2026-12-27 19:15:00；asar `index-BNhXBJnp.js` 1,008,112 B sha256_16 `4868e1b1aa256df8`、`index-DLCcrw7k.css` 119,151 B `06bb9744c28839c2`、index.html 766 B `f7400309bd0b45d0` 与 dist 一致。新版本已启动：`Muse2API Studio.exe` PID 22348、`pythonw.exe` PID 15820，`/healthz ok`、`/readyz ready accounts:2`。

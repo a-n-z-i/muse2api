@@ -1122,6 +1122,15 @@ async function waitSaved(timeout = 6000) {
   assert(multiGenReq.prompt === '融合 @Image1 的主角与 @Image2 的场景制作 @Image3 的产品海报' && !/@Image\{/.test(multiGenReq.prompt), 'generation request should canonicalize image mentions: ' + JSON.stringify(multiGenReq.prompt));
   assert(JSON.stringify(multiGenReq.images) === JSON.stringify([`data:image/png;base64,${refB64}`, `data:image/png;base64,${genB64}`, `data:image/png;base64,${editB64}`]), 'three references must be sent in order byte-exact in generation mode');
   assert(multiGenReq.n === 1 && multiGenReq.size === '16:9' && multiGenReq.resolution === '3k', 'multi-ref generation lost model/size/resolution');
+  // v3.0.1 regression: re-uploading the same filenames creates fresh asset ids while the prompt still holds old ids.
+  // The next run must rebind by readable filename and still send every current reference image (no false missing-ref error).
+  await page.waitForFunction(() => { try { return JSON.parse(localStorage.getItem('muse2api_canvas_v1')).nodes.find((n) => n.type === 'asset')?.assets?.length === 3; } catch (_) { return false; } }, null, { timeout: 10000 });
+  const oldAssetIds = (JSON.parse(await page.evaluate(() => localStorage.getItem('muse2api_canvas_v1'))).nodes.find((n) => n.type === 'asset').assets || []).map((a) => a.id);
+  const [assetReplaceChooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 8000 }), node('asset').locator('[data-testid="asset-replace"]').click()]);
+  await assetReplaceChooser.setFiles([fixtureImage, genResultPng, editResultPng]);
+  await page.waitForFunction((oldIds) => { try { const g = JSON.parse(localStorage.getItem('muse2api_canvas_v1')); const a = g.nodes.find((n) => n.type === 'asset'); return a?.assets?.length === 3 && a.assets.every((x) => !oldIds.includes(x.id)); } catch (_) { return false; } }, oldAssetIds, { timeout: 15000 });
+  assert(oldAssetIds.length === 3, 'stale-id regression precondition: three original asset ids expected');
+  assert((await imgPrompt.inputValue()) === REF_VISIBLE, 'readable prompt labels should remain after replacing asset files');
   console.log('PASS: 图像生成多图参考 → 实时多选3张本地图(@Image1/@Image2/@Image3)，@选择器列全部素材，生成请求带 images[3] 字节一致 + 规范提示词，不再被单图截断');
 
   // Edit batch with the E2E-only __LIVE_PROGRESS__ marker: mock reports real phase transitions and incrementally completed images.
