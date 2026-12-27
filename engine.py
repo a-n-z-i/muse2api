@@ -3077,6 +3077,9 @@ class MuseEngine:
                 if expected < len(file_paths):
                     time.sleep(0.25)
             time.sleep(0.5)
+            # Evidence for multi-reference support calls: this is the real composer count after every sequential upload,
+            # not just the request-side array length. A send is only attempted when all expected attachments are mounted.
+            log.info("参考素材已逐个挂载到 Muse 输入框：%d/%d 个（锁定输入框后一次发送）", attached_count, len(file_paths))
             return {"dir": upload_dir, "hashes": hashes}
         except Exception:
             shutil.rmtree(upload_dir, ignore_errors=True)

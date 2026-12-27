@@ -1215,6 +1215,33 @@ async function waitSaved(timeout = 6000) {
   await shot('canvas-26-multiref-live-preview-download-1440.png');
   console.log('PASS: 视频生成实时进度 → 观察到阶段 ' + JSON.stringify(videoSeen) + '，屏幕同步阶段文案/百分比/耗时；成片就绪即预览；图片结果/预览图/视频结果/预览视频 object-fit=contain 且宽高比与原始媒体一致、完整落在容器内；Canvas 原图下载字节=原始 PNG、预览视频下载字节=原始 MP4');
 
+  /* ========== 10g. v3.0.2 video: three images from one 图片素材 orange wire must all reach /v1/videos ========== */
+  await applyTemplate('blank', '未命名画布');
+  await page.click('[data-testid="canvas-add-asset"]'); await sleep(600);
+  await page.click('[data-testid="canvas-add-video"]'); await sleep(800);
+  await page.click('[data-testid="canvas-fit"]'); await sleep(600);
+  await node('asset').locator('[data-testid="asset-file-input"]').setInputFiles([fixtureImage, genResultPng, editResultPng]);
+  await page.waitForFunction(() => document.querySelectorAll('.canvas-node[data-node-type="asset"] [data-testid^="asset-tile-"]').length === 3, null, { timeout: 20000 });
+  await dragLocators(node('asset').locator('.c-port[data-port-dir="out"][data-port-id="image"]'), node('video').locator('.c-port[data-port-dir="in"][data-port-id="image"]'));
+  const expectedTriple = [`data:image/png;base64,${refB64}`, `data:image/png;base64,${genB64}`, `data:image/png;base64,${editB64}`];
+  // Default 图生视频 tab: a multi-image asset wire is detected and promoted to full-reference instead of silently taking only the first frame.
+  await node('video').locator('[data-testid="video-mode-image"]').click(); await sleep(350);
+  await page.waitForSelector(`${nodeSel('video')} [data-testid="video-multi-ref-auto"]`, { timeout: 5000 });
+  assert((await node('video').locator('[data-testid="video-multi-ref-auto"]').innerText()).includes('3 张参考图') && (await node('video').locator('[data-testid="video-multi-ref-auto"]').innerText()).includes('全部一起送入'), 'multi-image video mode should explain all three images are submitted');
+  await node('video').locator('[data-testid="draft-prompt"]').fill('三个参考图一起参与：主角站在夜晚拱桥前，按分镜生成完整视频'); await sleep(350);
+  const beforeTriple = captured.videos.length;
+  await node('video').locator('[data-testid="run-video"]').click(); await waitStatus('video', 'running', 3000);
+  assert(await waitIdle('video') === 'success', 'multi-image 图生视频 promoted to full reference failed');
+  assert(captured.videos.length === beforeTriple + 1, 'three-image video should POST /v1/videos once');
+  const tripleReq = captured.videos[captured.videos.length - 1];
+  assert(tripleReq.video_mode === 'reference', 'multi-image video must use video_mode=reference: ' + JSON.stringify({ mode: tripleReq.video_mode, videos: tripleReq.videos?.length }));
+  assert(Array.isArray(tripleReq.images) && JSON.stringify(tripleReq.images) === JSON.stringify(expectedTriple), 'all three asset images must be submitted byte-exact in order, not only the first: got ' + (tripleReq.images || []).length);
+  assert(typeof tripleReq.prompt === 'string' && !tripleReq.prompt.includes('__') && tripleReq.prompt.includes('三个参考图一起参与'), 'video prompt unexpectedly changed: ' + JSON.stringify(tripleReq.prompt));
+  assert((await node('video').locator('.c-result-caption').innerText()).includes('全能参考'), 'auto-promoted request should render as 全能参考 result');
+  await node('video').locator('[data-testid="video-mode-reference"]').click(); await sleep(350);
+  assert((await node('video').locator('[data-testid="omni-ref-count"]').innerText()).includes('已选 3/10 · 图片 3 · 视频 0') && (await node('video').locator('[data-testid="omni-bound-image"]').innerText()).includes('@Image1…@Image3'), '全能参考 tray should account for all three port images: ' + await node('video').locator('[data-testid="omni-ref-count"]').innerText());
+  console.log('PASS: 图片素材3图经一条橙线接视频 → 图生视频识别多图并自动升级为全能参考，/v1/videos 实收 images[3] 逐字节、video_mode=reference；全能参考托盘计数与编号 @Image1…@Image3 一致，不再只收到第一张');
+
   /* ========== 11. responsive: 1221 boundary, 1120 folded rail, docked expand ========== */
   await applyTemplate('pipeline', '灵感流水线');
   await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setContentSize(1221, 900); });

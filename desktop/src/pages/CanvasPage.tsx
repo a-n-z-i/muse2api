@@ -1382,6 +1382,9 @@ export function CanvasPage() {
     const what = fromVideo ? (action === 'extend' ? '续拍要求' : '编辑要求') : fromImage ? '运动描述' : fromOmni ? '创作提示词' : '视频提示词';
     const failLabel = fromVideo ? (action === 'extend' ? '视频续拍失败' : '视频编辑失败') : fromImage ? '图生视频失败' : fromOmni ? '全能参考生成失败' : '视频生成失败';
     let prompt = ''; let refs: string[] = []; let videos: string[] = [];
+    // Auto multi-reference: a 图片素材 node can carry several images through one orange wire. Any video mode that
+    // receives such a batch (or several named uploaded refs) is sent as video_mode="reference" so no image is dropped.
+    let effectiveOmni = fromOmni;
     // Stable uploaded-asset ids aligned with refs[]/videos[]. Only used to turn readable @ mentions into canonical tokens.
     const imageIds: string[] = []; const videoIds: string[] = [];
     let mentionSource: PromptMention[] = []; let usedMentions: PromptMention[] = [];
@@ -1399,9 +1402,19 @@ export function CanvasPage() {
         const linked = relinkPromptMentions(prompt, mentionSource, mentionRegistry, attached);
         if (linked.changed) { mentionSource = linked.mentions; usedMentions = activePromptMentions(prompt, mentionSource); linkedChanged = true; }
       };
+      const boundImageEdge = edgesRef.current.find((e) => e.to.node === id && e.to.port === 'image');
+      const boundImageSource = nodesRef.current.find((n) => n.id === boundImageEdge?.from.node);
+      const boundAssetPics = boundImageSource?.type === 'asset'
+        ? (boundImageSource.assets?.length ? boundImageSource.assets : (boundImageSource.asset ? [boundImageSource.asset] : [])) : [];
       if (fromImage) {
-        refs = [await resolveReference(snapshot, '起始首帧')];
-        imageIds.push(uploadedAssetIdAtInput(id, 'image') || snapshot.draftImage?.id || '');
+        if (boundImageEdge && boundImageSource?.type === 'asset') {
+          if (!boundAssetPics.length) throw new Error(`上游「${nodeLabel(boundImageSource, nodesRef.current)}」还没有输出图像（还没有上传图片），请先在图片素材节点上传`);
+          for (const r of boundAssetPics) { refs.push(r.dataUrl); imageIds.push(r.id); }
+          if (boundAssetPics.length > 1) effectiveOmni = true;
+        } else {
+          refs = [await resolveReference(snapshot, '起始首帧')];
+          imageIds.push(uploadedAssetIdAtInput(id, 'image') || snapshot.draftImage?.id || '');
+        }
       }
       if (fromVideo) {
         videos = [await resolveVideoReference(snapshot)];
@@ -1463,6 +1476,23 @@ export function CanvasPage() {
         if (refs.length + videos.length > MAX_REFERENCE_IMAGES) throw new Error(`全能参考素材合计最多 ${MAX_REFERENCE_IMAGES} 个（当前 ${refs.length} 张图 + ${videos.length} 段视频，含提示词 @ 自动纳入的上传素材）；请断开多余端口、移除部分素材或删除多余的 @ 引用`);
         if (localBytes + extraBytes > MAX_REFERENCE_TOTAL_BYTES) throw new Error(`本地与提示词引用的参考素材合计超过 ${MAX_REFERENCE_TOTAL_BYTES / (1024 * 1024)} MiB，请移除或压缩部分素材`);
       }
+      // Non-omni tabs: explicitly named uploaded refs are appended too. With multiple images (or any ref in 文生视频)
+      // the request is promoted to the same full-reference protocol instead of silently using only the first picture.
+      if (!fromOmni && usedMentions.length) {
+        healMentions();
+        const ordered = [...usedMentions].sort((a, b) => prompt.indexOf(a.label) - prompt.indexOf(b.label));
+        for (const mention of ordered) {
+          if (imageIds.includes(mention.assetId) || videoIds.includes(mention.assetId)) continue;
+          const asset = mentionRegistry.find((a) => a.id === mention.assetId);
+          if (!asset) continue;
+          if (asset.kind === 'video') { videos.push(asset.dataUrl); videoIds.push(asset.id); }
+          else { refs.push(asset.dataUrl); imageIds.push(asset.id); }
+          if (fromImage) effectiveOmni = true;
+        }
+      }
+      if (!fromOmni && effectiveOmni && refs.length + videos.length > MAX_REFERENCE_IMAGES) {
+        throw new Error(`参考素材合计最多 ${MAX_REFERENCE_IMAGES} 个（当前 ${refs.length} 张图 + ${videos.length} 段视频）；请断开多余端口、移除部分素材或删除多余的 @ 引用`);
+      }
       // Editing shows readable labels; only now, against this request's actual attachments, emit @Image1/@Video1…
       const tokenById = new Map<string, string>();
       imageIds.forEach((assetId, i) => { if (assetId) tokenById.set(assetId, `@Image${i + 1}`); });
@@ -1481,7 +1511,7 @@ export function CanvasPage() {
     } catch (e) { markInvalid(id, (e as Error).message); return false; }
     markRunning(id, started, fromVideo
       ? (action === 'extend' ? '正在提交视频续拍任务…' : '正在提交视频编辑任务…')
-      : fromImage ? '正在提交图生视频任务…' : fromOmni ? '正在提交全能参考任务…' : '正在创建视频任务…');
+      : fromImage ? (effectiveOmni ? `正在提交 ${refs.length} 张参考图的全能参考任务…` : '正在提交图生视频任务…') : effectiveOmni ? '正在提交全能参考任务…' : '正在创建视频任务…');
     try {
       const body: Record<string, unknown> = { model: snapshot.model, prompt, duration: Number(snapshot.duration) || 8 };
       // Video-to-video omits size so the output keeps the reference clip's own frame; edit/extend is explicit.
@@ -1489,7 +1519,7 @@ export function CanvasPage() {
       if (refs.length) body.images = refs;
       if (videos.length || fromVideo) body.videos = videos;
       if (fromVideo) body.video_mode = action;
-      if (fromOmni) body.video_mode = 'reference';
+      if (effectiveOmni) body.video_mode = 'reference';
       const created = await api<any>('/v1/videos', { method: 'POST', body, timeoutMs: 60000 });
       const taskId = String(created?.id || created?.task_id || '');
       if (!taskId) throw new Error('后端没有返回视频任务 ID');
@@ -1521,8 +1551,8 @@ export function CanvasPage() {
       const bytes = current?.result?.bytes || current?.bytes;
       if (!url) throw new Error('任务已完成，但没有返回视频地址');
       const elapsed = Math.max(1, Math.round((Date.now() - started) / 1000));
-      const doneLabel = fromVideo ? (action === 'extend' ? '视频续拍完成' : '视频编辑完成') : fromImage ? '图生视频完成' : fromOmni ? '全能参考生成完成' : '视频生成完成';
-      const result: NonNullable<VideoNode['result']> = { url, filename: typeof current?.result?.filename === 'string' ? current.result.filename : undefined, bytes, taskId, elapsed, note: prompt, sourceMode: mode, ...(fromVideo ? { videoAction: action } : {}) };
+      const doneLabel = fromVideo ? (action === 'extend' ? '视频续拍完成' : '视频编辑完成') : effectiveOmni ? '全能参考生成完成' : fromImage ? '图生视频完成' : '视频生成完成';
+      const result: NonNullable<VideoNode['result']> = { url, filename: typeof current?.result?.filename === 'string' ? current.result.filename : undefined, bytes, taskId, elapsed, note: prompt, sourceMode: effectiveOmni ? 'omni' : mode, ...(fromVideo ? { videoAction: action } : {}) };
       commitNodes((prev) => prev.map((n) => (n.id === id ? { ...n, result, run: { status: 'success', startedAt: started, elapsed, taskId, statusText: doneLabel, progress: 100 } } : n)));
       qc.invalidateQueries({ queryKey: ['media'] }); qc.invalidateQueries({ queryKey: ['tasks'] }); qc.invalidateQueries({ queryKey: ['status'] });
       return true;

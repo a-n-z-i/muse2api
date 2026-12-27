@@ -661,13 +661,14 @@ function OmniReferenceTray({ node, inputs, running, onUpdate, onAddOmniRefs }: {
   const localImages = refs.filter((r) => /^data:image\//.test(r.dataUrl));
   const localVideos = refs.filter((r) => /^data:video\//.test(r.dataUrl));
   const boundImage = Boolean(inputs.image?.connected);
+  const boundImageCount = boundImage ? Math.max(1, inputs.image?.values?.length || 1) : 0;
   const boundVideo = Boolean(inputs.video?.connected);
-  const total = refs.length + (boundImage ? 1 : 0) + (boundVideo ? 1 : 0);
+  const total = refs.length + boundImageCount + (boundVideo ? 1 : 0);
   const wanted = node.omniRefIds || [];
   const missing = wanted.filter((id) => !refs.some((r) => r.id === id)).length;
   const busy = running || Boolean(reading);
   const promptLocked = Boolean(inputs.text?.connected) || running;
-  const imageStart = boundImage ? 2 : 1;
+  const imageStart = boundImageCount + 1;
   const videoStart = boundVideo ? 2 : 1;
   function insertToken(token: string) {
     if (promptLocked) return;
@@ -688,7 +689,7 @@ function OmniReferenceTray({ node, inputs, running, onUpdate, onAddOmniRefs }: {
   const tokenTitle = promptLocked ? '提示词来自上游文本节点：请在上游文本里输入对应的 @ 名称' : '点击插入到创作提示词';
   return (
     <div className="c-omni-tray" data-testid="omni-reference-tray">
-      <div className="c-omni-head"><span>参考素材</span><span className="c-omni-count" data-testid="omni-ref-count">已选 {total}/{OMNI_MAX_REFS} · 图片 {localImages.length + (boundImage ? 1 : 0)} · 视频 {localVideos.length + (boundVideo ? 1 : 0)}</span></div>
+      <div className="c-omni-head"><span>参考素材</span><span className="c-omni-count" data-testid="omni-ref-count">已选 {total}/{OMNI_MAX_REFS} · 图片 {localImages.length + boundImageCount} · 视频 {localVideos.length + (boundVideo ? 1 : 0)}</span></div>
       <input ref={imageInputRef} type="file" accept={ACCEPTED_IMAGE_TYPES} multiple hidden data-testid="omni-image-file-input"
         onChange={(e) => { const files = e.target.files; if (files) void accept('image', files); e.currentTarget.value = ''; }} />
       <input ref={videoInputRef} type="file" accept={ACCEPTED_VIDEO_TYPES} multiple hidden data-testid="omni-video-file-input"
@@ -697,8 +698,8 @@ function OmniReferenceTray({ node, inputs, running, onUpdate, onAddOmniRefs }: {
         <div className="c-omni-bound-list">
           {boundImage ? (
             <div className={`c-omni-bound${inputs.image?.value ? '' : ' is-waiting'}`} data-testid="omni-bound-image">
-              <button type="button" className="c-omni-tag port-image" data-testid="omni-tag-image-1" disabled={promptLocked} title={tokenTitle} onClick={() => insertToken('@Image1')}>@Image1</button>
-              <span className="c-omni-bound-copy"><b>← {inputs.image?.sourceLabel || '上游图像'}</b><small>{inputs.image?.value ? '端口参考图 · 已接入' : '等待上游输出图像…'}</small></span>
+              <button type="button" className="c-omni-tag port-image" data-testid="omni-tag-image-1" disabled={promptLocked} title={tokenTitle} onClick={() => insertToken('@Image1')}>{boundImageCount > 1 ? `@Image1…@Image${boundImageCount}` : '@Image1'}</button>
+              <span className="c-omni-bound-copy"><b>← {inputs.image?.sourceLabel || '上游图像'}</b><small>{inputs.image?.value ? `端口参考图 · ${boundImageCount} 张 · 全部已接入` : '等待上游输出图像…'}</small></span>
             </div>
           ) : null}
           {boundVideo ? (
@@ -1004,6 +1005,10 @@ function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPi
   const fromVideo = mode === 'video';
   const fromOmni = mode === 'omni';
   const mentionAssets = collectMentionAssets(nodes);
+  const boundImageCount = inputs.image?.connected ? Math.max(1, inputs.image.values?.length || 1) : 0;
+  const multiBoundNote = boundImageCount > 1
+    ? `已接入「${inputs.image?.sourceLabel || '图片素材'}」的 ${boundImageCount} 张参考图：将按 @Image1…@Image${boundImageCount} 全部一起送入本次生成，不会只取第一张。`
+    : `已接入「${inputs.image?.sourceLabel || '图片素材'}」的 1 张参考图，将随本次生成一起送入。`;
   const action: 'edit' | 'extend' = node.videoAction === 'extend' ? 'extend' : 'edit';
   const ratios = fromVideo ? VIDEO_V2V_RATIOS : fromImage ? VIDEO_IMAGE_RATIOS : VIDEO_RATIOS;
   const durationValue = String(node.duration);
@@ -1078,13 +1083,13 @@ function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPi
           </div>
           <div className="c-ref-section c-video-image-ref" data-testid="video-image-ref-section">
             <div className="c-label-row"><FieldLabel>参考图（可选）</FieldLabel><span className="c-label-note">{inputs.image?.connected ? `来自 · ${inputs.image.sourceLabel || '上游图像'}` : node.draftImage?.dataUrl ? '本地上传' : '可接图片素材或本地上传'}</span></div>
-            <RefImageInput node={node} input={inputs.image} onUpdate={onUpdate} onPickFile={onPickFile} label="参考图" />
+            {boundImageCount > 1 ? <div className="c-ref-linked-note" data-testid="video-v2v-multi-note"><ImageIcon size={13} /><span>{multiBoundNote}</span></div> : <RefImageInput node={node} input={inputs.image} onUpdate={onUpdate} onPickFile={onPickFile} label="参考图" />}
             <div className="c-v2v-note" data-testid="video-image-note">连了图片素材或在这里上传，会随本次请求一起送入：作为主体、人物、商品、场景或风格参考，与参考视频同时生效；不用也可以留空。</div>
           </div>
         </>
       ) : fromImage ? (
         <div className="c-ref-section"><div className="c-label-row"><FieldLabel>起始首帧</FieldLabel><span className="c-label-note">{inputs.image?.connected ? '来自上游图像' : '本地上传'}</span></div>
-          <RefImageInput node={node} input={inputs.image} onUpdate={onUpdate} onPickFile={onPickFile} label="起始首帧" />
+          {boundImageCount > 1 ? <div className="c-ref-linked-note" data-testid="video-multi-ref-auto"><Layers size={13} /><span>{multiBoundNote} 已自动按「全能参考」提交全部图片。</span></div> : <RefImageInput node={node} input={inputs.image} onUpdate={onUpdate} onPickFile={onPickFile} label="起始首帧" />}
         </div>
       ) : null}
       {result ? (

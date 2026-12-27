@@ -99,3 +99,16 @@
 - **回归**：E2E v16（[`evidence/canvas-e2e-v16.txt`](evidence/canvas-e2e-v16.txt)）**exit 0、34 PASS、24图、renderer errors none、CANVAS E2E PASS**。新增断言：图像生成3图成功后真实点击图片素材「替换」重选同名3张，存档中3个 asset id 全部换新而提示词仍是旧可读标签；随后图像编辑提交自动重绑成功，请求 `images[3]` 仍包含当前全部3张的原字节并完成4张变体与下载。旧 v2.6 mention / v3.0 批量实时进度等全部续过。
 
 **v3.0.1 打包/运行**：`npm run typecheck`/`npm run build` exit 0；`npm run dist:dir` exit 0；[`evidence/package-v3.0.1-integrity.txt`](evidence/package-v3.0.1-integrity.txt) **INTEGRITY PASS**：exe 251,267,072 B mtime 2026-12-27 19:15:00；asar `index-BNhXBJnp.js` 1,008,112 B sha256_16 `4868e1b1aa256df8`、`index-DLCcrw7k.css` 119,151 B `06bb9744c28839c2`、index.html 766 B `f7400309bd0b45d0` 与 dist 一致。新版本已启动：`Muse2API Studio.exe` PID 22348、`pythonw.exe` PID 15820，`/healthz ok`、`/readyz ready accounts:2`。
+
+
+## v3.0.2 修复：3 张参考图 + 提示词，视频生成只送到 1 张（2026-12-27）
+
+- **真实症状**：用户图片素材节点有 3 张图（角色/小浣熊/拱桥），视频生成后模型文字回复“实际只收到这一张附件，小浣熊和桥梁图没有随消息传进来”。
+- **自下而上核查协议（`/ai-reverse-skill`）**：
+  1. 本机应用 → `/v1/videos`：v3.0.1 `runVideo` 各标签收集逻辑不一致。`全能参考`、`视频生视频` 才读取整组；`图生视频` 走 `resolveReference()` 只取素材节点第一张 `asset.dataUrl`，不读 `assets[]`；`文生视频` 忽略橙线。因此当用户停在默认/图生视频标签时，前端请求体本就只有 `images:[第一张]`，模型并非凭空幻觉，它确实只收到一张。`@Image1/@Video2` 提示词不能弥补未上传的另外两张。
+  2. 后端 → Muse 网页：用真实账号做**只上传不发送**独立探针（临时 profile/端口19333）：打开 `muse.ai/thread/new`，初始附件计数0、一个真实 `<input type=file multiple>`；对 `playground-ref.png + canvas-result.png + canvas-edit-result.png` 调用引擎 `_attach_images`，返回成功，输入框出现3个「移除附件」按钮（均在 composer root 内），3个 blob 预览图自然宽度132/141/141px，`_ATTACHED_COUNT_JS=3`。说明现有后端逐张 `DOM.setFileInputFiles` 在同一个小尺寸样本上确实累积为3个附件，不是简单“只能传一张”。耗时约十几秒，无提示词发送、无生成/额度消耗，临时 profile 已删。引擎补充日志：每次上传确认后打印真实 `attached_count/len(paths)`。
+- **修复**：`runVideo` 统一从橙线源收集：若上游是图片素材节点，读取其 `assets[]` 整组原字节/id。图生视频标签下：1张仍按首帧普通图生视频；≥2张自动使用 `video_mode:"reference"` 并提交全部图片，不丢第一张以外内容，结果标全能参考；由 @ 引用额外上传图同样自动升级。视频生视频 edit/extend 在参考视频之后附整组图片；全能参考端口图数量按整组 N 计数（托盘显示 @Image1…@ImageN，本地图从 @Image{N+1} 续编）。`文生视频` 继续严格纯文字，不受仍连着的橙线影响，避免旧工作流被暗改。前端其他标签若只希望纯文本请切文生视频或断开橙线。
+- **提示词与路由一致**：只有实际进入 `images[]` 的图片才映射 @Image1..N；显式 `@Video1` 等保持后端排序。多图统一经一次 `/v1/videos` 发出，等待实际附件挂载计数达标后才发送提示词。
+- **回归**：E2E v17 新增 §10g：图片素材一次上传3张、仅一条橙线接视频；点「图生视频」显示“已接入3张参考图…全部一起送入”，运行后 `captured.videos` 唯一请求 `video_mode:"reference"` 且 `images[3]` 与三张原图逐字节、顺序一致，结果 caption 标全能参考；切「全能参考」托盘显示 `已选3/10·图片3` 和 `@Image1…@Image3`。全套 exit 0 / **35 PASS** / 24 图 / renderer errors none（[`evidence/canvas-e2e-v17.txt`](evidence/canvas-e2e-v17.txt)）；真实只上传探针原始记录见 [`evidence/asset-composer-probe-v3.0.2.txt`](evidence/asset-composer-probe-v3.0.2.txt)；打包见证据。
+
+**v3.0.2 打包/运行**：typecheck/build exit 0；`npm run dist:dir` exit 0；[`evidence/package-v3.0.2-integrity.txt`](evidence/package-v3.0.2-integrity.txt) **INTEGRITY PASS**：exe 251,267,072 B mtime 2026-12-27 19:35:56；asar `index-DxYXjBKN.js` 1,009,865 B sha256_16 `f39f94d97eefa188`、CSS `index-DLCcrw7k.css` 119,151 B `06bb9744c28839c2`、index.html 766 B `a4fedcb7b9add52b` 与 dist 一致；engine/app py_compile exit0，相关离线测试通过。
