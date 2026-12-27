@@ -50,9 +50,15 @@ export function collectMentionAssets(nodes: CanvasNode[]): MentionAsset[] {
     out.push({ id, kind, name: name || (kind === 'image' ? '图片' : '视频'), dataUrl, size: Number(size) || 0, nodeId });
   };
   for (const n of nodes) {
-    if (n.type === 'asset' && n.asset?.dataUrl) add('image', n.asset.id, n.asset.name, n.asset.dataUrl, n.asset.size, n.id);
+    if (n.type === 'asset') {
+      const list = n.assets && n.assets.length ? n.assets : (n.asset ? [n.asset] : []);
+      for (const a of list) if (a?.dataUrl) add('image', a.id, a.name, a.dataUrl, a.size, n.id);
+    }
     else if (n.type === 'videoAsset' && n.draftVideo?.dataUrl) add('video', n.draftVideo.id, n.draftVideo.name, n.draftVideo.dataUrl, n.draftVideo.size, n.id);
-    else if (n.type === 'image' && n.draftImage?.dataUrl) add('image', n.draftImage.id, n.draftImage.name, n.draftImage.dataUrl, n.draftImage.size, n.id);
+    else if (n.type === 'image') {
+      if (n.draftImage?.dataUrl) add('image', n.draftImage.id, n.draftImage.name, n.draftImage.dataUrl, n.draftImage.size, n.id);
+      for (const r of n.draftImages || []) if (r.dataUrl) add('image', r.id, r.name, r.dataUrl, r.size, n.id);
+    }
     else if (n.type === 'video') {
       if (n.draftImage?.dataUrl) add('image', n.draftImage.id, n.draftImage.name, n.draftImage.dataUrl, n.draftImage.size, n.id);
       if (n.draftVideo?.dataUrl) add('video', n.draftVideo.id, n.draftVideo.name, n.draftVideo.dataUrl, n.draftVideo.size, n.id);

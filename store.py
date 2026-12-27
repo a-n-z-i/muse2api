@@ -727,8 +727,16 @@ class Store:
             if not t:
                 return None
             old_progress = t.get("progress") or 0
+            # Observed phases are monotonic while an attempt is running (a retry or a hedged branch must
+            # never make the progress bar jump backwards). Terminal states are always written verbatim.
+            if ("progress" in kw and "status" not in kw and isinstance(kw.get("progress"), (int, float))
+                    and str(t.get("status")) not in ("completed", "failed", "succeeded", "error", "cancelled")):
+                kw["progress"] = int(max(float(old_progress), float(kw["progress"])))
             t.update(kw)
-            t["updated_at"] = int(time.time())
+            now_wall = time.time()
+            t["updated_at"] = int(now_wall)
+            if "progress" in kw or "status" in kw:
+                t["progress_at"] = round(now_wall, 3)
             progress_only = bool(kw) and set(kw.keys()) <= {"progress", "queue_elapsed"}
             now_mono = time.monotonic()
             new_progress = t.get("progress") or 0

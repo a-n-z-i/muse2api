@@ -1342,6 +1342,7 @@ def build_image_prompt(r: ImageRequest, kinds: list[str] | None = None,
     refs = _image_references(r)
     has_ref = bool(refs)
     kinds = kinds or ["image"] * len(refs)
+    image_ref_count = sum(1 for k in kinds if k == "image")
     clean = image_clean_policy(r, kinds)
     if output_spec is None:
         output_spec = _image_output_spec(r, refs, kinds)
@@ -1352,14 +1353,27 @@ def build_image_prompt(r: ImageRequest, kinds: list[str] | None = None,
     elif has_ref and _REFERENCE_TOKEN.search(r.prompt):
         parts = [f"基于我本次上传附带的参考图片（{_reference_legend(kinds)}）进行生图/编辑：{r.prompt.strip()}"]
     elif has_ref:
-        parts = [f"基于我本次上传附带的参考图片进行生图/编辑：{r.prompt.strip()}"]
+        if image_ref_count > 1:
+            parts = [f"基于我本次上传附带的参考图片（共 {_describe_kinds(kinds)}；{_reference_legend(kinds)}；"
+                     "只使用本次上传的这些附件，严禁查找历史素材；每张参考图都必须实际参与）"
+                     f"进行生图/编辑：{r.prompt.strip()}"]
+        else:
+            parts = [f"基于我本次上传附带的参考图片进行生图/编辑：{r.prompt.strip()}"]
     else:
         parts = [f"全新文生图创作（当前未提供任何参考图，请勿查找历史相册或向用户索要原图，直接根据文字描述从零绘制生成一张全新图片）：{r.prompt.strip()}"]
     if has_ref and "image" in kinds:
-        parts.append(
-            "【参考图保真要求】：严格以本次上传的参考图1中的主体为唯一依据；主体的外形、结构、材质、颜色、包装、"
-            "标签文字与标识都属于必须保留的细节。除用户明确要求改动的部分外，其余保持原样；禁止替换成其它主体，"
-            "禁止把带标签或图案的表面改画成空白、纯色、变白或变形")
+        if image_ref_count > 1:
+            parts.append(
+                f"【多图参考要求】：本次上传了 {image_ref_count} 张参考图，必须把每一张都当作实际创作素材，按用户提示中的 "
+                "@ImageN / [图N] 指定分别使用其主体、人物、商品、服装、场景、构图、风格或配色；编号以附件对照为准。"
+                "用户点名或 @ 的素材必须对应正确并实际出现在结果中，不得忽略、丢弃、只采用第一张，也不得把参考图原样返回或草草拼贴。"
+                "各图的主体外形、结构、材质、颜色、包装、标签文字与标识都属于须保留的细节；除用户明确要求改动的部分外保持各自原貌，"
+                "禁止替换成其它主体，禁止把带标签或图案的表面改画成空白、纯色、变白或变形")
+        else:
+            parts.append(
+                "【参考图保真要求】：严格以本次上传的参考图1中的主体为唯一依据；主体的外形、结构、材质、颜色、包装、"
+                "标签文字与标识都属于必须保留的细节。除用户明确要求改动的部分外，其余保持原样；禁止替换成其它主体，"
+                "禁止把带标签或图案的表面改画成空白、纯色、变白或变形")
     ar = (r.aspect_ratio or "").strip().lower()
     sz = (r.size or "").strip().lower()
 
@@ -2114,6 +2128,61 @@ def _run_generation_hedged(prompt, kind, timeout, on_progress, reference_image, 
     raise _hedge_error(errors)
 
 
+def _task_stage(kind: str, status: str | None, progress) -> tuple[str, str]:
+    """Map observed backend phases to a stable UI phase code + label (never an invented upstream %)."""
+    s = str(status or "queued").lower()
+    media = "视频" if kind == "video" else "图片"
+    if s in ("completed", "succeeded", "success", "done"):
+        return "completed", ("视频已生成并保存" if kind == "video" else "图片已生成并保存")
+    if s in ("failed", "error", "cancelled"):
+        return "failed", "生成失败"
+    try:
+        p = float(progress or 0)
+    except (TypeError, ValueError):
+        p = 0.0
+    if s in ("queued", "pending"):
+        return "queued", "已入队，等待可用账号"
+    if p < 10:
+        return "queued", "已入队，等待可用账号"
+    if p < 18:
+        return "preparing", "已分配账号，正在准备生成环境"
+    if p < 25:
+        return "prompt_sent", "提示词已发送，等待模型受理"
+    if p < 40:
+        return "accepted", "模型已受理，正在理解素材与要求"
+    if p < 55:
+        return "generating", "模型正在生成内容"
+    if p < 66:
+        return "rendering", "生成结果已出现，等待媒体就绪"
+    if p < 80:
+        return "extracting", f"正在读取原始{media}结果"
+    if p < 92:
+        return "saved_raw", f"原始{media}已落到本机，正在整理"
+    if p < 100:
+        return "finalizing", f"正在保存成片与生成预览"
+    return "completed", f"{media}已生成并保存"
+
+
+def _task_view(task: dict | None) -> dict:
+    """Public task projection: preserve stored fields, add coherent live phase/elapsed metadata."""
+    out = dict(task or {})
+    stage, label = _task_stage(str(out.get("kind") or "image"), out.get("status"), out.get("progress"))
+    now = time.time()
+    out["stage"] = stage
+    out["stage_label"] = label
+    out["progress_mode"] = "observed_phases"
+    out["progress_at"] = out.get("progress_at") or out.get("updated_at") or now
+    out["heartbeat_at"] = out.get("progress_at") or now
+    if str(out.get("status") or "").lower() in ("processing", "queued", "pending"):
+        started = out.get("started_at")
+        if started:
+            try:
+                out["elapsed_live"] = round(max(0.0, now - float(started)), 1)
+            except (TypeError, ValueError):
+                pass
+    return out
+
+
 def _run_generation_locked(prompt: str, kind: str, timeout: int,
                     account_id: str | None = None, on_progress=None,
                     reference_image: str | None = None,
@@ -2482,7 +2551,7 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
         timing = TaskTiming(store, tid)
         def _on_acquired():
             timing.acquired()
-            store.update_task(tid, progress=5)
+            store.update_task(tid, progress=12)
         try:
             res, acc_id = _run_generation(
                 prompt, "image", req.timeout or CFG.image_timeout,
@@ -2490,6 +2559,7 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
                 on_progress=lambda p: store.update_task(tid, progress=p),
                 on_acquired=_on_acquired, on_account=timing.account,
                 on_queue=timing.queued, on_error=timing.error)
+            store.update_task(tid, progress=92)
             res = _finalize_generated_image(res, req, reference_images)
             # Store only media metadata, not large base64 payloads or reference credentials.
             meta = _image_result_meta(res, 0, acc_id)
@@ -2535,6 +2605,7 @@ def _queue_image(req: ImageRequest, prompt: str, reference_images: list[str],
                     prompt, "image", timeout_each, reference_images=reference_images,
                     on_progress=_progress, on_acquired=_acquired, on_account=_account,
                     on_queue=_queued, on_error=lambda msg: store.update_task(tid, last_error=msg))
+                store.update_task(tid, progress=max(92, int(((index + 0.92) / count) * 100)))
                 res = _finalize_generated_image(res, req, reference_images)
                 meta = _image_result_meta(res, index, acc_id)
                 successes.append(meta)
@@ -2629,7 +2700,7 @@ def get_image_task(task_id: str, _=Depends(auth)):
             out.update(_image_batch_response(req, out.get("images") or [], out.get("failures") or [], stored_policy))
         else:
             out.update(_image_response(req, out["result"], stored_policy))
-    return out
+    return _task_view(out)
 
 
 @app.post("/v1/images/generations")
@@ -2694,8 +2765,10 @@ async def images_edits(request: Request, _=Depends(auth)):
             except ValueError:
                 pass
         clean_output = _as_bool(form.get("clean_output"), True)
-        # image 可重复提交；video / audio / file 同样可重复，按字段顺序排在 image 之后
-        img_fields = [(name, value) for name in ("image", "image[]", "video", "audio", "file")
+        # image / images 可重复提交；video / audio / file 同样可重复，按字段顺序排在图片之后。
+        # `images` is the canonical multi-reference field used by JSON clients; accepting it here
+        # avoids silently turning a multi-image multipart edit into text-to-image.
+        img_fields = [(name, value) for name in ("image", "image[]", "images", "images[]", "video", "audio", "file")
                       for value in form.getlist(name)]
         if len(img_fields) > MAX_REFERENCE_IMAGES:
             raise HTTPException(400, f"参考素材最多 {MAX_REFERENCE_IMAGES} 个（当前 {len(img_fields)} 个）")
@@ -2813,7 +2886,7 @@ async def create_video(req: VideoRequest, _=Depends(auth)):
     task = store.create_task("video", req.prompt)
     store.update_task(task["id"], api_prompt=prompt, queue_elapsed=0.0)
 
-    store.update_task(task["id"], progress=10)
+    store.update_task(task["id"], progress=2)
 
     def worker():
         timing = TaskTiming(store, task["id"])
@@ -2826,6 +2899,7 @@ async def create_video(req: VideoRequest, _=Depends(auth)):
             res, acc_id = _run_generation(prompt, "video", timeout, on_progress=prog_cb,
                                           reference_images=ref_images, on_acquired=_on_acquired, on_account=timing.account,
                 on_queue=timing.queued, on_error=timing.error)
+            store.update_task(task["id"], progress=92)
             vurl = media_url(res["filename"])
             store.update_task(task["id"], status="completed", progress=100, account=acc_id,
                               **timing.finish(),
@@ -2840,7 +2914,8 @@ async def create_video(req: VideoRequest, _=Depends(auth)):
 
     threading.Thread(target=worker, daemon=True).start()
     return {"id": task["id"], "task_id": task["id"], "object": "video.task", "status": "queued",
-            "progress": 10, "created_at": task["created_at"]}
+            "progress": 2, "created_at": task["created_at"],
+            "stage": "queued", "stage_label": "已入队，等待可用账号"}
 
 
 @app.get("/v1/videos/{task_id}")
@@ -2865,7 +2940,7 @@ def get_video(task_id: str, _=Depends(auth)):
         out["url"] = vurl
         if "video" not in out:
             out["video"] = {"url": vurl}
-    return out
+    return _task_view(out)
 
 
 @app.get("/v1/videos/{task_id}/content")
@@ -4015,7 +4090,7 @@ def extension_files():
 # ------------------------- 管理：任务 / 媒体 -------------------------
 @app.get("/admin/tasks")
 def admin_tasks(limit: int = 50, _=Depends(auth)):
-    return {"tasks": store.list_tasks(limit)}
+    return {"tasks": [_task_view(t) for t in store.list_tasks(limit)]}
 
 
 @app.delete("/admin/tasks/{tid}")

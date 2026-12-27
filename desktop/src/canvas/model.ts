@@ -43,10 +43,15 @@ export interface RunInfo {
   taskId?: string;
   tokens?: number;
   error?: string;
+  /** Live backend-observed phase progress (0–100) and label; updated while a task is running. */
+  progress?: number;
+  stageCode?: string;
+  stageLabel?: string;
 }
 
 export interface ImageResult {
   url: string;
+  filename?: string;
   bytes?: number;
   taskId?: string;
   elapsed?: number;
@@ -65,6 +70,7 @@ export interface ImageResult {
 
 export interface VideoResult {
   url: string;
+  filename?: string;
   bytes?: number;
   taskId?: string;
   elapsed?: number;
@@ -86,7 +92,7 @@ interface NodeBase {
 }
 
 export interface PromptNode extends NodeBase { type: 'prompt'; text: string; mentions?: PromptMention[]; }
-export interface AssetNode extends NodeBase { type: 'asset'; asset?: RefAsset; }
+export interface AssetNode extends NodeBase { type: 'asset'; asset?: RefAsset; /** v3.0: multiple uploaded images from one 图片素材 node; `asset` mirrors the first for backward compatibility. */ assets?: RefAsset[]; }
 /** Local reference-video source: the missing purple-output companion to 图片素材 for 视频生视频 / 输出预览. */
 export interface VideoAssetNode extends NodeBase {
   type: 'videoAsset';
@@ -122,6 +128,14 @@ export interface ImageNode extends NodeBase {
   /** Edit mode only: true (default) asks the backend to strip reference text/watermarks; false keeps poster copy. */
   cleanOutput: boolean;
   draftPrompt: string;
+  /** Local prompt mentions bound to uploaded asset ids (v3.0 multi-image). */
+  draftMentions?: PromptMention[];
+  /**
+   * Multi-image reference tray (v3.0). Runtime data URLs are kept in IndexedDB; autosave only stores draftImageIds.
+   * Legacy single `draftImage` is migrated into this array on load.
+   */
+  draftImages?: RefAsset[];
+  draftImageIds?: string[];
   draftImage?: RefAsset;
   result?: ImageResult;
 }
@@ -366,6 +380,17 @@ export function outputValue(node: CanvasNode | undefined, port?: string): string
   }
 }
 
+/** All uploaded images emitted by one 图片素材 node (v3.0 multi-image). Other nodes emit their single output value. */
+export function outputValues(node: CanvasNode | undefined, port?: string): string[] {
+  if (!node) return [];
+  if (node.type === 'asset' && (port === 'image' || !port)) {
+    const list = (node.assets && node.assets.length ? node.assets : (node.asset ? [node.asset] : [])).map((a) => a.dataUrl).filter(Boolean);
+    return list.length ? list : (outputValue(node, port) ? [outputValue(node, port)] : []);
+  }
+  const one = outputValue(node, port);
+  return one ? [one] : [];
+}
+
 /** The user-facing name of a node: custom title first, otherwise type label (+ ordinal among same type). */
 export function nodeLabel(node: CanvasNode, nodes: CanvasNode[] = []): string {
   const custom = typeof node.label === 'string' ? node.label.trim() : '';
@@ -557,6 +582,17 @@ export function serializeNodes(nodes: CanvasNode[]): CanvasNode[] {
       }
       out = idle;
     }
+    if (out.type === 'image') {
+      // v3.0 multi-image references can be many megabytes; keep bytes in IndexedDB and autosave ids only.
+      if (Array.isArray(out.draftImages) && out.draftImages.length) {
+        const { draftImages, ...rest } = out;
+        out = { ...rest, draftImageIds: draftImages.map((r) => r.id) } as ImageNode;
+      }
+      if (out.draftImage?.dataUrl) {
+        // Legacy single local reference (old autosave): preserve original small-inline behaviour.
+        out = { ...out } as ImageNode;
+      }
+    }
     if (out.type === 'video' || out.type === 'videoAsset') {
       // A 5 MB clip becomes ~7 MB as a data URL, which would blow localStorage quota. Same for many omni refs:
       // keep every runtime byte in IndexedDB (assets.ts) and persist only the tiny ids in autosave.
@@ -578,8 +614,8 @@ export function serializeNodes(nodes: CanvasNode[]): CanvasNode[] {
  *  「图片素材」node assets, selected models/ratios/durations, custom titles/colours and groups. */
 export function nodesForExport(nodes: CanvasNode[]): CanvasNode[] {
   return nodes.map((n) => {
-    const out = { ...n, run: freshRun() } as CanvasNode & { result?: unknown; draftImage?: unknown; draftVideo?: unknown; draftVideoId?: unknown; omniRefs?: unknown; omniRefIds?: unknown };
-    delete out.result; delete out.draftImage; delete out.draftVideo; delete out.draftVideoId; delete out.omniRefs; delete out.omniRefIds;
+    const out = { ...n, run: freshRun() } as CanvasNode & { result?: unknown; draftImage?: unknown; draftImages?: unknown; draftImageIds?: unknown; draftMentions?: unknown; draftVideo?: unknown; draftVideoId?: unknown; omniRefs?: unknown; omniRefIds?: unknown };
+    delete out.result; delete out.draftImage; delete out.draftImages; delete out.draftImageIds; delete out.draftMentions; delete out.draftVideo; delete out.draftVideoId; delete out.omniRefs; delete out.omniRefIds;
     if (out.type === 'image') { delete out.results; delete out.activeResultIndex; delete out.batchFailures; }
     if (out.type === 'chat') { out.messages = []; out.systemOpen = false; }
     return out;
@@ -605,6 +641,9 @@ function normalizeRun(run: any): RunInfo {
     taskId: typeof run.taskId === 'string' ? run.taskId : undefined,
     tokens: typeof run.tokens === 'number' ? run.tokens : undefined,
     error: typeof run.error === 'string' ? run.error : undefined,
+    progress: typeof run.progress === 'number' ? run.progress : undefined,
+    stageCode: typeof run.stageCode === 'string' ? run.stageCode : undefined,
+    stageLabel: typeof run.stageLabel === 'string' ? run.stageLabel : undefined,
   };
 }
 
@@ -670,6 +709,27 @@ export function normalizeGraphData(data: any): GraphDoc | null {
     }
     if (merged.type === 'image') {
       merged.cleanOutput = merged.cleanOutput !== false;
+      // Multi-image references: validate runtime data URLs, migrate legacy single draftImage, persist ids only.
+      const imgRuntime: RefAsset[] = [];
+      const acceptImage = (raw: any) => {
+        if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !/^[A-Za-z0-9_-]{3,80}$/.test(raw.id) || typeof raw.dataUrl !== 'string') return;
+        if (!/^data:image\/(jpeg|png|webp|gif|avif|heic|heif);base64,/.test(raw.dataUrl) || raw.dataUrl.length > 60 * 1024 * 1024) return;
+        if (imgRuntime.some((r) => r.id === raw.id)) return;
+        imgRuntime.push({ id: raw.id, name: typeof raw.name === 'string' ? raw.name.slice(0, 160) : 'image', size: Number(raw.size) || 0, mime: typeof raw.mime === 'string' ? raw.mime : '', dataUrl: raw.dataUrl });
+      };
+      if (merged.draftImage && typeof merged.draftImage === 'object') acceptImage(merged.draftImage);
+      if (Array.isArray(merged.draftImages)) for (const raw of (merged.draftImages as any[]).slice(0, 10)) acceptImage(raw);
+      delete merged.draftImage;
+      const rawImgIds = Array.isArray(merged.draftImageIds) ? merged.draftImageIds : [];
+      const imgIds: string[] = [];
+      for (const id of [...imgRuntime.map((r) => r.id), ...rawImgIds]) {
+        if (typeof id === 'string' && /^[A-Za-z0-9_-]{3,80}$/.test(id) && !imgIds.includes(id)) imgIds.push(id);
+        if (imgIds.length >= 10) break;
+      }
+      if (imgRuntime.length) merged.draftImages = imgRuntime.slice(0, 10); else delete merged.draftImages;
+      if (imgIds.length) merged.draftImageIds = imgIds; else delete merged.draftImageIds;
+      const imgMentions = sanitizeMentions(merged.draftMentions);
+      if (imgMentions.length) merged.draftMentions = imgMentions; else delete merged.draftMentions;
       if (!IMAGE_MODELS.some((m) => m.value === merged.model)) merged.model = defaults.model;
       // Legacy saved nodes had no resolution: migrate them to the high-quality default rather than
       // silently keeping the old low preset. "original" is only meaningful for reference editing.
@@ -696,7 +756,14 @@ export function normalizeGraphData(data: any): GraphDoc | null {
         if (!merged.batchFailures.length) delete merged.batchFailures;
       } else delete merged.batchFailures;
     }
-    if (merged.type === 'asset' && merged.asset && (typeof merged.asset !== 'object' || typeof merged.asset.dataUrl !== 'string' || !merged.asset.dataUrl.startsWith('data:image/'))) delete merged.asset;
+    if (merged.type === 'asset') {
+      const valid = (a: any) => a && typeof a === 'object' && typeof a.id === 'string' && /^[A-Za-z0-9_-]{3,80}$/.test(a.id) && typeof a.dataUrl === 'string' && a.dataUrl.startsWith('data:image/') && a.dataUrl.length <= 60 * 1024 * 1024;
+      const out: RefAsset[] = [];
+      for (const a of [...(Array.isArray(merged.assets) ? merged.assets : []), ...(valid(merged.asset) ? [merged.asset] : [])]) {
+        if (valid(a) && !out.some((r) => r.id === a.id) && out.length < 10) out.push({ id: a.id, name: typeof a.name === 'string' ? a.name.slice(0, 160) : 'image', size: Number(a.size) || 0, mime: typeof a.mime === 'string' ? a.mime : '', dataUrl: a.dataUrl });
+      }
+      if (out.length) { merged.assets = out; merged.asset = out[0]; } else { delete merged.assets; delete merged.asset; }
+    }
     if (merged.type === 'videoAsset') {
       const cached = merged.draftVideo;
       if (cached && typeof cached === 'object' && typeof cached.dataUrl === 'string'

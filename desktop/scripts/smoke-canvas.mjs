@@ -36,6 +36,7 @@ const DEFAULT_DRAFT = '用三个镜头描述这只雨夜里的宇航橘猫。';
 function assert(cond, msg) { if (!cond) throw new Error('ASSERT: ' + msg); }
 
 const captured = { chat: [], imageTasks: [], imageEdits: [], videos: [], mediaReads: [] };
+const mockPolls = new Map();
 const stats = { total: 0, enabled: 0, disabled: 0, healthy: 0, error: 0, expiring: 0, expired: 0 };
 function json(res, status, obj) {
   const body = Buffer.from(JSON.stringify(obj));
@@ -133,6 +134,18 @@ const mock = http.createServer(async (req, res) => {
     const copyIntent = /文案|广告语|标语|口号|卖点|标题|文字|排版|logo|slogan|text/i.test(String(lastEdit.prompt || ''));
     const cleanOn = lastEdit.clean_output !== false;
     const cleanReceipt = { clean_output: cleanOn, clean_output_effective: cleanOn && !copyIntent, clean_output_copy_intent: copyIntent, clean_output_reason: !cleanOn ? 'clean_output_off' : copyIntent ? 'copy_requested_conflict' : 'clean_scoped_to_overlay' };
+    // v3.0 live-progress scenario (only when explicitly requested by the E2E prompt marker): emit real intermediate
+    // phases and incrementally expose each completed batch image, mirroring app.py's task.images updates.
+    if (String(lastEdit.prompt || '').includes('__LIVE_PROGRESS__')) {
+      const poll = (mockPolls.get(m[1]) || 0) + 1; mockPolls.set(m[1], poll);
+      const n = Number(lastEdit.n) || 1; const bytes = fs.statSync(editResultPng).size;
+      const all = Array.from({ length: n }, (_, i) => ({ filename: `mock-edit-batch-${i + 1}.png`, url: `/v1/media/mock-edit-batch-${i + 1}.png`, size: bytes, kind: 'image', index: i, account: `mock-acc-${i + 1}`, ...meta }));
+      if (poll < 5) {
+        const stages = [[25, '模型正在理解素材与要求', 0], [40, '模型正在生成内容', 1], [62, '生成结果已出现，等待媒体就绪', 1], [92, '正在保存成片与生成预览', 2]][poll - 1];
+        return json(res, 200, { id: m[1], status: 'processing', progress: stages[0], stage_label: stages[1], n, images: all.slice(0, stages[2]), completed_count: stages[2], failures: [], ...cleanReceipt });
+      }
+      return json(res, 200, { id: m[1], status: 'completed', progress: 100, n, completed_count: n, failed_count: 0, partial: false, images: all, data: all.map((x) => ({ ...x, bytes: x.size, size: `${outW}x${outH}` })), result: all[0], ...cleanReceipt });
+    }
     if ((Number(lastEdit.n) || 1) > 1) {
       const n = Number(lastEdit.n); const bytes = fs.statSync(editResultPng).size;
       const images = Array.from({ length: n }, (_, i) => ({ filename: `mock-edit-batch-${i + 1}.png`, url: `/v1/media/mock-edit-batch-${i + 1}.png`, size: bytes, kind: 'image', index: i, account: `mock-acc-${i + 1}`, ...meta }));
@@ -144,13 +157,18 @@ const mock = http.createServer(async (req, res) => {
   if (p === '/v1/videos' && req.method === 'POST') {
     captured.videos.push(body);
     const id = `vid_mock_${captured.videos.length}`;
-    return json(res, 200, { id, task_id: id, status: 'queued', progress: 10 });
+    return json(res, 200, { id, task_id: id, status: 'queued', progress: 2, stage_label: '已入队，等待可用账号' });
   }
   m = /^\/v1\/videos\/(vid_mock_\d+)$/.exec(p);
   if (m && req.method === 'GET') {
     const videoReq = captured.videos[Number(m[1].split('_').pop()) - 1] || {};
     // 视频生视频 keeps both backend modes: edit renders an edited clip, extend renders a longer continuation clip.
     const resultUrl = videoReq.video_mode === 'extend' ? '/v1/media/mock-video-extended.mp4' : videoReq.video_mode === 'edit' ? '/v1/media/mock-video-edited.mp4' : '/v1/media/mock-video.mp4';
+    if (String(videoReq.prompt || '').includes('__SLOW_VIDEO__')) {
+      const poll = (mockPolls.get(m[1]) || 0) + 1; mockPolls.set(m[1], poll);
+      const phases = [[2, 'queued', '已入队，等待可用账号'], [15, 'preparing', '已分配账号，正在准备生成环境'], [18, 'prompt_sent', '提示词已发送，等待模型受理'], [40, 'generating', '模型正在生成内容'], [66, 'extracting', '正在读取原始视频结果'], [90, 'finalizing', '正在保存成片与生成预览']];
+      if (poll <= phases.length) return json(res, 200, { id: m[1], status: poll <= 1 ? 'queued' : 'processing', progress: phases[poll - 1][0], stage: phases[poll - 1][1], stage_label: phases[poll - 1][2] });
+    }
     return json(res, 200, { id: m[1], status: 'succeeded', progress: 100, result: { url: resultUrl, bytes: fs.statSync(demoReel).size } });
   }
 
@@ -518,7 +536,7 @@ async function waitSaved(timeout = 6000) {
   await page.setInputFiles('[data-testid="asset-file-input"]', fixtureImage);
   await page.waitForSelector('[data-testid="asset-preview"] img', { timeout: 8000 });
   assert((await node('asset').innerText()).includes('素材就绪'), 'asset node should report ready after upload');
-  assert((await node('image').locator('[data-testid="bound-ref-preview"] img').getAttribute('src')).startsWith('data:image/png;base64,'), 'upstream asset preview not wired into image node');
+  assert((await node('image').locator('[data-testid="image-ref-linked-note"]').innerText()).includes('1 张参考图'), 'image node should show a compact linked source/count note instead of duplicating the asset preview');
   await node('image').locator('[data-testid="run-image"]').click();
   await waitStatus('image', 'running', 3000);
   assert(await waitIdle('image') === 'success', 'image edit node failed');
@@ -1065,6 +1083,129 @@ async function waitSaved(timeout = 6000) {
   await page.waitForFunction(({ id, visible }) => { try { const n = JSON.parse(localStorage.getItem('muse2api_canvas_v1')).nodes.find((x) => x.id === id); return n?.draftPrompt === visible && n?.draftMentions?.length === 1 && n.draftMentions[0].label === '@reel-1.mp4' && n.draftMentions[0].kind === 'video'; } catch (_) { return false; } }, { id: await attrOf('video', 'data-node-id'), visible: LOCAL_VISIBLE_PROMPT }, { timeout: 10000 });
   console.log('PASS: reload restores readable mentions + ids; video node local prompt also offers the @ picker, persists draftMentions and converts when submitted (@reel-1.mp4 → @Video1, video-only omit images)');
 
+  /* ========== 10f. v3.0 multi-image generation + live observed progress + incremental preview + lossless download ========== */
+  await applyTemplate('blank', '未命名画布');
+  await page.click('[data-testid="canvas-add-asset"]'); await sleep(650);
+  await page.click('[data-testid="canvas-add-image"]'); await sleep(650);
+  await page.click('[data-testid="canvas-add-video"]'); await sleep(750);
+  await page.click('[data-testid="canvas-add-preview"]'); await sleep(650);
+  assert(await countNodes() === 4, 'v3.0 setup should have 图片素材 + 图像生成 + 视频生成 + 输出预览');
+  await page.click('[data-testid="canvas-fit"]'); await sleep(650);
+  // Multi-image input belongs to 图片素材, not crammed into the generation node.
+  assert(await node('image').locator('[data-testid="image-ref-tray"]').count() === 0 && await node('image').locator('[data-testid="ref-file-input"]').count() === 0, 'image generation node must not host its own multi-image upload tray');
+  const assetInput = node('asset').locator('[data-testid="asset-file-input"]');
+  assert(await assetInput.getAttribute('multiple') !== null, '图片素材 file input should allow selecting multiple images');
+  await assetInput.setInputFiles([fixtureImage, genResultPng, editResultPng]);
+  await page.waitForFunction(() => document.querySelectorAll('.canvas-node[data-node-type="asset"] [data-testid^="asset-tile-"]').length === 3, null, { timeout: 20000 });
+  assert((await node('asset').locator('[data-testid="asset-preview"]').getAttribute('data-count')) === '3' && (await node('asset').locator('[data-testid="asset-preview"]').innerText()).includes('等 3 张'), 'asset node should display all three uploaded images together');
+  const multiSrcs = await node('asset').locator('[data-testid^="asset-tile-"] img').evaluateAll((els) => els.map((e) => e.getAttribute('src')));
+  assert(JSON.stringify(multiSrcs) === JSON.stringify([`data:image/png;base64,${refB64}`, `data:image/png;base64,${genB64}`, `data:image/png;base64,${editB64}`]), 'three asset-node images should preserve selection order and bytes');
+  assert((await node('asset').locator('[data-testid="asset-multi-hint"]').innerText()).includes('3 张图片会按顺序一起送入下游'), 'asset node should explain that all images are forwarded downstream');
+  await dragLocators(node('asset').locator('.c-port[data-port-dir="out"][data-port-id="image"]'), node('image').locator('.c-port[data-port-dir="in"][data-port-id="image"]'));
+  assert((await node('image').locator('[data-testid="image-ref-linked-note"]').innerText()).includes('3 张参考图'), 'image node should show compact linked count only, fed by one orange connection from 图片素材');
+  assert(await node('image').locator('[data-testid="asset-preview"]').count() === 0 && await node('image').locator('[data-testid="image-ref-grid"]').count() === 0, 'image generation node should not duplicate uploaded thumbnails');
+  const imgPrompt = node('image').locator('[data-testid="draft-prompt"]');
+  await imgPrompt.fill('融合 @'); await sleep(350);
+  assert(await page.locator('[data-testid^="mention-option-"]').count() === 3, 'image node @ picker should list all three uploaded local references');
+  await imgPrompt.press('Enter'); await sleep(350);
+  await imgPrompt.fill((await imgPrompt.inputValue()) + '的主角与 @canvas-r'); await sleep(300); await imgPrompt.press('Enter'); await sleep(350);
+  await imgPrompt.fill((await imgPrompt.inputValue()) + '的场景制作 @canvas-edit'); await sleep(300); await imgPrompt.press('Enter'); await sleep(350);
+  const refsVisible = await imgPrompt.inputValue();
+  assert(refsVisible.includes('@playground-ref.png') && refsVisible.includes('@canvas-result.png') && refsVisible.includes('@canvas-edit-result.png'), 'image picker should insert three readable labels: ' + JSON.stringify(refsVisible));
+  const REF_VISIBLE = '融合 @playground-ref.png 的主角与 @canvas-result.png 的场景制作 @canvas-edit-result.png 的产品海报';
+  await imgPrompt.fill(REF_VISIBLE); await sleep(450);
+  const genRefsBefore = captured.imageTasks.length;
+  await node('image').locator('[data-testid="run-image"]').click(); await waitStatus('image', 'running', 3000);
+  assert(await waitIdle('image') === 'success', 'multi-reference text-to-image generation failed');
+  assert(captured.imageTasks.length === genRefsBefore + 1, 'multi-reference generation should POST /v1/images/tasks once');
+  const multiGenReq = captured.imageTasks[captured.imageTasks.length - 1];
+  assert(multiGenReq.prompt === '融合 @Image1 的主角与 @Image2 的场景制作 @Image3 的产品海报' && !/@Image\{/.test(multiGenReq.prompt), 'generation request should canonicalize image mentions: ' + JSON.stringify(multiGenReq.prompt));
+  assert(JSON.stringify(multiGenReq.images) === JSON.stringify([`data:image/png;base64,${refB64}`, `data:image/png;base64,${genB64}`, `data:image/png;base64,${editB64}`]), 'three references must be sent in order byte-exact in generation mode');
+  assert(multiGenReq.n === 1 && multiGenReq.size === '16:9' && multiGenReq.resolution === '3k', 'multi-ref generation lost model/size/resolution');
+  console.log('PASS: 图像生成多图参考 → 实时多选3张本地图(@Image1/@Image2/@Image3)，@选择器列全部素材，生成请求带 images[3] 字节一致 + 规范提示词，不再被单图截断');
+
+  // Edit batch with the E2E-only __LIVE_PROGRESS__ marker: mock reports real phase transitions and incrementally completed images.
+  await node('image').locator('[data-testid="image-mode-edit"]').click(); await sleep(350);
+  await node('image').locator('[data-testid="image-batch-count"]').selectOption('4'); await sleep(220);
+  const LIVE_PROMPT = '__LIVE_PROGRESS__ 融合 @playground-ref.png 与 @canvas-result.png 的主体，参考 @canvas-edit-result.png 的配色，生成四张海报变体';
+  await imgPrompt.fill(LIVE_PROMPT); await sleep(450);
+  await dragLocators(node('image').locator('.c-port[data-port-dir="out"][data-port-id="image"]'), node('preview').locator('.c-port[data-port-dir="in"][data-port-id="image"]'));
+  await dragLocators(node('video').locator('.c-port[data-port-dir="out"][data-port-id="video"]'), node('preview').locator('.c-port[data-port-dir="in"][data-port-id="video"]'));
+  await page.click('[data-testid="canvas-fit"]'); await sleep(650);
+  const editsBeforeLive = captured.imageEdits.length;
+  await node('image').locator('[data-testid="run-image"]').click();
+  await waitStatus('image', 'running', 3000);
+  const imageSeen = []; let imagePartialWhileRunning = false; imageSeen.last = '';
+  for (let i = 0; i < 180; i += 1) {
+    const state = await page.evaluate(() => { const n = document.querySelector('.canvas-node[data-node-type="image"]'); const p = n?.querySelector('[data-testid="image-run-progress"]'); const img = n?.querySelector('[data-testid="image-result-img"]'); return { status: n?.dataset.nodeStatus, progress: p ? Number(p.getAttribute('data-progress')) : null, label: p?.querySelector('.c-run-progress-head span')?.textContent || '', partialUrl: img?.getAttribute('src') || '' }; });
+    if (state.status === 'running' && state.partialUrl.includes('/v1/media/mock-edit-batch-')) imagePartialWhileRunning = true;
+    if (state.progress !== null && imageSeen[imageSeen.length - 1] !== state.progress) { imageSeen.push(state.progress); imageSeen.last = state.label; }
+    if (state.status !== 'running') break;
+    await sleep(25);
+  }
+  assert(await waitIdle('image') === 'success', 'live-progress multi-image edit batch failed');
+  assert(captured.imageEdits.length === editsBeforeLive + 1, 'live edit batch should POST /v1/images/edits once');
+  const liveReq = captured.imageEdits[captured.imageEdits.length - 1];
+  assert(liveReq.images.length === 3 && JSON.stringify(liveReq.images) === JSON.stringify(multiGenReq.images) && liveReq.n === 4, 'multi-image edit batch should keep all three refs and n=4');
+  assert(liveReq.prompt === '__LIVE_PROGRESS__ 融合 @Image1 与 @Image2 的主体，参考 @Image3 的配色，生成四张海报变体', 'image edit request prompt canonicalization wrong: ' + JSON.stringify(liveReq.prompt));
+  assert(imageSeen.includes(40) && imageSeen.some((p) => p >= 62) && imageSeen.some((p) => p >= 92), 'progress bar should follow actual reported phases (25→40→62→92): ' + JSON.stringify(imageSeen));
+  assert(imagePartialWhileRunning, 'completed batch images should appear while the parent task is still running, not only at the end');
+  assert(await node('image').locator('[data-testid="image-run-progress"]').count() === 0 && await node('image').locator('[data-testid="image-batch-gallery"] .c-batch-thumb').count() === 4, 'final gallery should show four images and clear the running bar');
+  console.log('PASS: 批量图像生成实时进度 → 观察到真实阶段 ' + JSON.stringify(imageSeen) + '；中途任务仍 running 时已渲染先完成的 mock-edit-batch 成片，最终 4/4 缩略图，无终态前黑箱等待');
+
+  // Original-byte downloads through the existing main-process media:save bridge (stub only the native dialog path).
+  const downloadImageFile = path.join(os.tmpdir(), `muse-canvas-e2e-${process.pid}.original-image.png`);
+  const downloadVideoFile = path.join(os.tmpdir(), `muse-canvas-e2e-${process.pid}.original-video.mp4`);
+  try { fs.rmSync(downloadImageFile, { force: true }); } catch (_) {}
+  await app.evaluate(({ dialog }, target) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: target }); }, downloadImageFile);
+  await node('image').locator('[data-testid="image-download"]').click();
+  for (let i = 0; i < 60 && !fs.existsSync(downloadImageFile); i += 1) await sleep(100);
+  console.log('image download probe:', JSON.stringify({ exists: fs.existsSync(downloadImageFile), actual: fs.existsSync(downloadImageFile) ? fs.statSync(downloadImageFile).size : 0, expected: fs.statSync(editResultPng).size, toast: await page.locator('.fui-Toast').last().innerText().catch(() => '') }));
+  assert(fs.existsSync(downloadImageFile) && fs.readFileSync(downloadImageFile).equals(fs.readFileSync(editResultPng)), 'image download should save the original generated PNG bytes, not a thumbnail/screenshot');
+  const imgMetric = await node('image').locator('[data-testid="image-result-img"]').evaluate((el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return { nw: el.naturalWidth, nh: el.naturalHeight, w: r.width, h: r.height, fit: s.objectFit, complete: el.complete && el.naturalWidth > 0 }; });
+  assert(imgMetric.complete && imgMetric.fit === 'contain' && Math.abs(imgMetric.w / imgMetric.h - imgMetric.nw / imgMetric.nh) < 0.04, 'canvas image result should preserve intrinsic aspect ratio without cropping: ' + JSON.stringify(imgMetric));
+  await page.waitForSelector(`${nodeSel('preview')} [data-testid="preview-image"]`, { timeout: 10000 });
+  await page.waitForFunction(() => { const el = document.querySelector('[data-testid="preview-image"]'); return Boolean(el && el.complete && el.naturalWidth > 0); }, null, { timeout: 10000 });
+  const previewImgMetric = await page.evaluate(() => { const el = document.querySelector('[data-testid="preview-image"]'); const r = el.getBoundingClientRect(); const s = getComputedStyle(el); const block = el.closest('.c-preview-block')?.getBoundingClientRect(); return { nw: el.naturalWidth, nh: el.naturalHeight, w: r.width, h: r.height, fit: s.objectFit, within: block ? r.left >= block.left - 1 && r.right <= block.right + 1 && r.top >= block.top - 1 && r.bottom <= block.bottom + 1 : false }; });
+  assert(previewImgMetric.fit === 'contain' && previewImgMetric.within && Math.abs(previewImgMetric.w / previewImgMetric.h - previewImgMetric.nw / previewImgMetric.nh) < 0.04, 'output-preview image should be fully visible, uncropped and preserve aspect: ' + JSON.stringify(previewImgMetric));
+  assert(await node('preview').locator('[data-testid="preview-download-image"]').isVisible(), 'preview image should expose download-original button');
+
+  // Video node slow scenario: observe staged backend progress, final video preview + original download.
+  await node('video').locator('[data-testid="draft-prompt"]').fill('__SLOW_VIDEO__ 镜头缓慢推进，霓虹光影在雨夜流动'); await sleep(400);
+  const SLOW_VIDEO_PROMPT = '__SLOW_VIDEO__ 镜头缓慢推进，霓虹光影在雨夜流动';
+  await node('video').locator('[data-testid="run-video"]').click();
+  await waitStatus('video', 'running', 3000);
+  const videoSeen = []; let videoLabelSeen = '';
+  for (let i = 0; i < 260; i += 1) {
+    const state = await page.evaluate(() => { const n = document.querySelector('.canvas-node[data-node-type="video"]'); const p = n?.querySelector('[data-testid="video-run-progress"]'); return { status: n?.dataset.nodeStatus, progress: p ? Number(p.getAttribute('data-progress')) : null, label: p?.querySelector('.c-run-progress-head span')?.textContent || '' }; });
+    if (state.progress !== null && videoSeen[videoSeen.length - 1] !== state.progress) { videoSeen.push(state.progress); if (state.label) videoLabelSeen = state.label; }
+    if (state.status !== 'running') break;
+    await sleep(25);
+  }
+  assert(await waitIdle('video') === 'success', 'slow-progress video generation failed');
+  assert(videoSeen.includes(18) && videoSeen.includes(40) && videoSeen.some((p) => p >= 66) && videoSeen.length >= 4, 'video progress bar should track backend phase callbacks (queued→prepared→prompt sent→generating→extracting…): ' + JSON.stringify(videoSeen));
+  assert(videoLabelSeen.length > 0, 'video progress should display a human-readable backend phase label');
+  const videoReqLive = captured.videos[captured.videos.length - 1];
+  assert(videoReqLive.prompt === SLOW_VIDEO_PROMPT && videoReqLive.video_mode === undefined, 'slow video request changed unexpectedly');
+  await page.waitForSelector(`${nodeSel('video')} [data-testid="video-result-el"]`, { timeout: 8000 });
+  assert(await node('video').locator('[data-testid="video-run-progress"]').count() === 0 && await node('video').locator('[data-testid="video-download"]').isVisible(), 'finished video should clear progress and expose original download');
+  await page.waitForFunction(() => { const v = document.querySelector('.canvas-node[data-node-type="video"] [data-testid="video-result-el"]'); return Boolean(v && v.readyState >= 1 && v.videoWidth > 0); }, null, { timeout: 12000 });
+  const vidMetric = await node('video').locator('[data-testid="video-result-el"]').evaluate((el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return { nw: el.videoWidth, nh: el.videoHeight, w: r.width, h: r.height, fit: s.objectFit }; });
+  assert(vidMetric.fit === 'contain' && Math.abs(vidMetric.w / vidMetric.h - vidMetric.nw / vidMetric.nh) < 0.04, 'video result must not use object-fit:cover or distort ratio: ' + JSON.stringify(vidMetric));
+  await page.waitForSelector(`${nodeSel('preview')} [data-testid="preview-video"]`, { timeout: 10000 });
+  await page.waitForFunction(() => { const v = document.querySelector('[data-testid="preview-video"]'); return Boolean(v && v.readyState >= 1 && v.videoWidth > 0); }, null, { timeout: 12000 });
+  const previewVidMetric = await page.evaluate(() => { const el = document.querySelector('[data-testid="preview-video"]'); const r = el.getBoundingClientRect(); const s = getComputedStyle(el); const block = el.closest('.c-preview-block')?.getBoundingClientRect(); return { nw: el.videoWidth, nh: el.videoHeight, w: r.width, h: r.height, fit: s.objectFit, within: block ? r.left >= block.left - 1 && r.right <= block.right + 1 && r.top >= block.top - 1 && r.bottom <= block.bottom + 1 : false }; });
+  assert(previewVidMetric.fit === 'contain' && previewVidMetric.within && Math.abs(previewVidMetric.w / previewVidMetric.h - previewVidMetric.nw / previewVidMetric.nh) < 0.04, 'output-preview video should be complete and aspect-correct: ' + JSON.stringify(previewVidMetric));
+  assert(await node('preview').locator('[data-testid="preview-download-video"]').isVisible(), 'preview video should expose download-original button');
+  try { fs.rmSync(downloadVideoFile, { force: true }); } catch (_) {}
+  await app.evaluate(({ dialog }, target) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: target }); }, downloadVideoFile);
+  await node('preview').locator('[data-testid="preview-download-video"]').click();
+  for (let i = 0; i < 80 && !fs.existsSync(downloadVideoFile); i += 1) await sleep(100);
+  assert(fs.existsSync(downloadVideoFile) && fs.readFileSync(downloadVideoFile).equals(fs.readFileSync(demoReel)), 'preview video download should write the original mp4 bytes unchanged');
+  await page.click('[data-testid="canvas-fit"]'); await sleep(650);
+  await shot('canvas-26-multiref-live-preview-download-1440.png');
+  console.log('PASS: 视频生成实时进度 → 观察到阶段 ' + JSON.stringify(videoSeen) + '，屏幕同步阶段文案/百分比/耗时；成片就绪即预览；图片结果/预览图/视频结果/预览视频 object-fit=contain 且宽高比与原始媒体一致、完整落在容器内；Canvas 原图下载字节=原始 PNG、预览视频下载字节=原始 MP4');
+
   /* ========== 11. responsive: 1221 boundary, 1120 folded rail, docked expand ========== */
   await applyTemplate('pipeline', '灵感流水线');
   await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setContentSize(1221, 900); });
@@ -1267,6 +1408,7 @@ async function waitSaved(timeout = 6000) {
 
   /* ========== 16. export workflow file → invalid import rejected → valid import restores nodes/links/groups → undo/redo → autosave reload ========== */
   // Add a custom title + accent so the export round-trip proves user customisation survives.
+  await page.click('[data-testid="canvas-fit"]'); await sleep(500);
   await page.locator(`${nodeSel('prompt')} [data-testid="node-title"]`).dblclick(); await sleep(200);
   await page.fill(`${nodeSel('prompt')} [data-testid="node-title-input"]`, '雨夜主提示'); await page.keyboard.press('Enter'); await sleep(350);
   await page.click('[data-testid="node-color-#b39bff"]'); await sleep(320);

@@ -2,9 +2,9 @@ import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Dropdown, Input, Option, Spinner, Tooltip } from '@fluentui/react-components';
 import {
-  CheckCircle2, Clock, Eye, Film, Image as ImageIcon, LoaderCircle, RefreshCw, Search, Sparkles, Trash2, TriangleAlert, XCircle,
+  CheckCircle2, Clock, Download, Eye, Film, Image as ImageIcon, LoaderCircle, RefreshCw, Search, Sparkles, Trash2, TriangleAlert, XCircle,
 } from 'lucide-react';
-import { api, mediaUrl } from '../lib/bridge';
+import { api, desktop, getRuntimeBase, isDemoMode, mediaUrl } from '../lib/bridge';
 import type { PageKey, TaskRecord } from '../lib/types';
 import { formatFullTime, formatBytes, normalizeTaskStatus, TASK_STATUS_LABEL, taskDuration, timeAgo } from '../lib/format';
 import { ConfirmDialog, EmptyState, PageHeader, PageLoader } from '../components/ui';
@@ -29,7 +29,7 @@ export function TasksPage({ onNavigate }: { onNavigate?: (p: PageKey) => void })
   const [clearOpen, setClearOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const tasksQ = useQuery({ queryKey: ['tasks'], queryFn: () => api<{ tasks: TaskRecord[] }>('/admin/tasks?limit=200'), refetchInterval: 4000 });
+  const tasksQ = useQuery({ queryKey: ['tasks'], queryFn: () => api<{ tasks: TaskRecord[] }>('/admin/tasks?limit=200'), refetchInterval: 900 });
   const all = tasksQ.data?.tasks || [];
 
   const refresh = () => qc.invalidateQueries({ queryKey: ['tasks'] });
@@ -52,6 +52,19 @@ export function TasksPage({ onNavigate }: { onNavigate?: (p: PageKey) => void })
   }, [all, search, statusFilter, kindFilter]);
 
   const activeCount = counts.processing + counts.queued;
+
+  async function downloadTask(task: TaskRecord) {
+    const url = task.result?.url;
+    if (!url) return;
+    if (isDemoMode() || !desktop?.saveMedia) { notify('当前为演示模式，下载功能未启用', 'warning'); return; }
+    try {
+      const parsed = new URL(url, getRuntimeBase());
+      if (!parsed.pathname.startsWith('/v1/media/')) throw new Error('只能保存本机生成的原始媒体');
+      const res = await desktop.saveMedia(parsed.pathname, task.result?.filename || decodeURIComponent(parsed.pathname.split('/').pop() || 'media.bin'));
+      if (res?.ok) notify('原始媒体已保存', 'success', res.path || undefined);
+      else if (!res?.canceled) notify('保存失败', 'error', res?.error || '未知错误');
+    } catch (e) { notify('保存失败', 'error', (e as Error).message); }
+  }
 
   async function confirmDelete() {
     if (!deleteTarget) return;
@@ -143,12 +156,21 @@ export function TasksPage({ onNavigate }: { onNavigate?: (p: PageKey) => void })
                         </div>
                       </td>
                       <td><div className="prompt-cell" title={task.prompt}>{task.prompt || '（无提示词）'}</div></td>
-                      <td><div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>{s === 'processing' ? <Spinner size="extra-tiny" /> : null}<ToneBadge tone={STATUS_TONE[s] || 'muted'} dot>{TASK_STATUS_LABEL[s] || task.status}</ToneBadge></div></td>
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>{s === 'processing' ? <Spinner size="extra-tiny" /> : null}<ToneBadge tone={STATUS_TONE[s] || 'muted'} dot>{TASK_STATUS_LABEL[s] || task.status}</ToneBadge></div>
+                        {active ? (
+                          <div className="task-live-progress" data-testid="task-row-progress">
+                            <div className="task-live-track"><i style={{ width: `${Math.max(3, Math.min(100, Number(task.progress) || 0))}%` }} /></div>
+                            <span>{task.stage_label || (s === 'queued' ? '等待可用账号…' : '正在准备任务…')} · {Number(task.progress) || 0}%</span>
+                          </div>
+                        ) : null}
+                      </td>
                       <td><span className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{taskDuration(task)}</span></td>
                       <td><div className="cell-stack"><span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{formatFullTime(task.created_at)}</span><span className="cell-sub">{timeAgo(task.created_at)}</span></div></td>
                       <td>
                         <div className="cell-actions">
                           {task.error ? <Tooltip content={task.error} relationship="label"><span style={{ color: 'var(--danger)', fontSize: 11.5, maxWidth: 130, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block' }}>{task.error}</span></Tooltip> : null}
+                          {task.result?.url ? <Tooltip content="下载原始生成文件" relationship="label"><Button appearance="subtle" size="small" icon={<Download size={15} />} onClick={() => { void downloadTask(task); }} aria-label="下载原始生成文件" data-testid="task-row-download" /></Tooltip> : null}
                           <Tooltip content="查看任务详情" relationship="label"><Button appearance="subtle" size="small" icon={<Eye size={15} />} onClick={() => setDetail(task)} aria-label="查看任务详情" /></Tooltip>
                           <Tooltip content={active ? '运行中的任务不能删除' : '删除任务记录'} relationship="label"><Button appearance="subtle" size="small" icon={<Trash2 size={15} />} disabled={active} onClick={() => setDeleteTarget(task)} aria-label="删除任务记录" /></Tooltip>
                         </div>
@@ -163,7 +185,7 @@ export function TasksPage({ onNavigate }: { onNavigate?: (p: PageKey) => void })
       </div>
 
       <div style={{ marginTop: 12, fontSize: 11.5, color: 'var(--text-tertiary)', display: 'flex', alignItems: 'center', gap: 6 }}>
-        <LoaderCircle size={13} /> 任务列表每 4 秒自动刷新一次；底部任务栏会同步显示正在生成与排队的任务。
+        <LoaderCircle size={13} /> 任务列表每 0.9 秒同步真实阶段进度；完成、成片落盘后立即可预览和下载原始文件。
       </div>
 
       <Dialog open={Boolean(detail)} onOpenChange={(_e, d) => { if (!d.open) setDetail(null); }}>
@@ -176,6 +198,12 @@ export function TasksPage({ onNavigate }: { onNavigate?: (p: PageKey) => void })
                   <ToneBadge tone={STATUS_TONE[normalizeTaskStatus(detail.status)] || 'muted'} dot>{TASK_STATUS_LABEL[normalizeTaskStatus(detail.status)] || detail.status}</ToneBadge>
                   <span className="muted" style={{ fontSize: 12 }}>{detail.kind === 'video' ? '视频任务' : '图片任务'} · {detail.account || '未分配'} · 第 {detail.attempt || 1} 次尝试</span>
                 </div>
+                {normalizeTaskStatus(detail.status) === 'processing' || normalizeTaskStatus(detail.status) === 'queued' ? (
+                  <div className="task-detail-progress" data-testid="task-detail-progress">
+                    <div className="task-live-track"><i style={{ width: `${Math.max(3, Math.min(100, Number(detail.progress) || 0))}%` }} /></div>
+                    <span>{detail.stage_label || '正在同步任务阶段…'} · {Number(detail.progress) || 0}% · 已用时 {Math.round(Number(detail.elapsed_live) || Number(taskDuration(detail)) || 0)} 秒</span>
+                  </div>
+                ) : null}
                 <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginBottom: 6 }}>提示词</div>
                 <div style={{ padding: '11px 13px', borderRadius: 10, background: 'rgba(148,163,210,.05)', border: '1px solid var(--border-subtle)', fontSize: 13, lineHeight: 1.7, color: 'var(--text-primary)', whiteSpace: 'pre-wrap', userSelect: 'text' }}>{detail.prompt || '（无提示词）'}</div>
                 <div className="detail-grid">
@@ -186,13 +214,16 @@ export function TasksPage({ onNavigate }: { onNavigate?: (p: PageKey) => void })
                 </div>
                 {detail.error ? <div style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--danger-soft)', border: '1px solid rgba(255,125,144,.24)', color: 'var(--danger)', fontSize: 12.5, lineHeight: 1.65, marginBottom: 12, userSelect: 'text' }}><b>失败原因：</b>{detail.error}</div> : null}
                 {detail.result?.url ? (
-                  <div className="result-media" style={{ maxHeight: 360 }}>
+                  <div className="result-media">
                     {detail.kind === 'video' ? <video src={mediaUrl(detail.result.url)} controls playsInline /> : <img src={mediaUrl(detail.result.url)} alt="任务结果预览" />}
                   </div>
                 ) : null}
               </DialogContent>
             ) : null}
-            <DialogActions><Button appearance="secondary" onClick={() => setDetail(null)}>关闭</Button></DialogActions>
+            <DialogActions>
+              {detail?.result?.url ? <Button appearance="primary" icon={<Download size={15} />} onClick={() => detail && void downloadTask(detail)} data-testid="task-detail-download">下载原始文件</Button> : null}
+              <Button appearance="secondary" onClick={() => setDetail(null)}>关闭</Button>
+            </DialogActions>
           </DialogBody>
         </DialogSurface>
       </Dialog>

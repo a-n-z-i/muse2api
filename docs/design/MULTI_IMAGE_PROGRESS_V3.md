@@ -1,0 +1,90 @@
+﻿# v3.0 · 多图参考、实测阶段进度与无损预览下载
+
+> 日期：2026-12-27 · 适用：Muse2API 后端 + Muse2API Studio Flow Canvas。  
+> 方法：按用户指定 `/ai-reverse-skill` 做协议审计；`doctor.py` 结论 READY（FAIL=0，WARN=3）。目标是已有源码 + Muse 网页通道的 HTTP/浏览器输入协议，不是私有 TCP/壳题；未启动重型安装/未写技能包。运行期经验写外部 `$F:\SkillRuntime\ai-reverse-skill\data`。
+
+## 1. 底层协议结论（已对照源码与测试）
+
+### 1.1 图像：上游是多附件聊天输入，后端已能发送多张
+
+1. 客户端 → 本机后端：`POST /v1/images/tasks` 或 `/v1/images/generations` 接受 `images[]`；`/v1/images/edits` 接受 JSON 的 `images[]` 或 multipart 重复 `image` / `image[]`（v3.0 同时接受 `images` / `images[]`）。`images` 与旧单图 `image/reference_image` 互斥。`_image_references` → `_reference_list` 汇总参考，单请求最多 `MAX_REFERENCE_IMAGES=10` 个，单个 ≤40 MiB，总 ≤100 MiB。
+2. 本机后端 → 上游：`_prepare_reference_images` 校验并规整为 data URL；`_run_generation_locked` 把列表交给 `MuseEngine.generate(reference_images=...)`；`_attach_images` 把每张写入临时目录，逐个用 CDP `DOM.setFileInputFiles` 挂到 muse.ai 聊天输入框，等附件计数达到预期，再一次发送提示词。没有额外的上游结构化多图 JSON；上游能读取同一消息里的多张图片附件与提示词中的 `@Image1 / [图1]` 对照。
+3. 缺口不在上传通道，而在提示词与画布：旧 `build_image_prompt` 对没有 @ 的多图不输出附件对照，并固定写「严格以参考图1中的主体为唯一依据」；画布图像节点只有一个端口和单图本地输入，`runImage` 只发送一张。结果导致多图能力实际上不可用/效果被单图措辞绑定。
+
+**v3.0 修复**：`image_ref_count>1` 时强制 `_reference_legend` 与【多图参考要求】：每张都是实际创作素材、按 `@ImageN/[图N]` 对应、不得只用第一张/原样返回/草稿拼贴；单图仍用原【参考图保真要求】保持兼容。画布图像节点支持多图，见 §2。视频 `/v1/videos` 的 `images/videos/omni` 本就支持多图+多视频；v2.5.0 真实付费 2 图+1 视频已生成新成片，v3.0 复用同一指令与附件链路并补画布内 @ 映射。未把视频不支持的输入硬接。
+
+**证据/边界**：`tests/test_image_multi_reference.py`、`test_async_images.py`、`test_reference_media.py`、`test_image_reference_fidelity.py`、`test_image_edit_size.py`、`test_video_omni_references.py` 离线验证；引擎真实多附件上传历史由现有协议与测试证实。上游每轮仍是生成式，是否准确保留每张图的小字/外观以样片为准。没有独立音频生成接口：`audios` 是参考素材；视频成片可含 AAC 音轨并由原生成物下载/播放。
+
+### 1.2 进度：上游没有可证实的数值百分比/任务事件流
+
+- `_wait_attachment` 每 0.6s 读取真实网页 DOM：附件卡片/视频占位、助手气泡数量、停止按钮、查看器 `<video>` 就绪等。旧版在 on_progress 只发 20/25/40 三档，随后冻结到完成；前端的轮询还要先 `await sleep(2500/3500)` 才查询，且批量图片只在终态一次性写入节点。
+- 本次未发现可用的上游 `progress/think/elapsed` 数值协议证据；CDP 目前只取匹配请求响应，未利用上游 WebSocket/SSE 帧。因此**不编造「模型完成 73%」**。进度条标为「阶段进度 · 随实际生成事件更新」，数字是后端观测阶段里程碑，非上游计算百分比；等待原始模型生成期间保持真实阶段文案与本地计时。
+- 后端 `_task_view` 统一给 `/v1/images/tasks/{id}`、`/v1/videos/{id}`、`/admin/tasks` 添加 `stage/stage_label/progress_mode:"observed_phases"/progress_at/heartbeat_at/elapsed_live`（处理中）。`store.update_task` 运行中进度单调不回退，避免失败换号/并行支路让进度条倒退。
+
+| 里程碑 | 触发（真实信号） | 阶段码/展示 |
+|---|---|---|
+| 入队 0–<10 | 创建任务，等账号/浏览器 | `queued` 已入队，等待可用账号 |
+| 12 | 取得账号、开始准备 | `preparing` 已分配账号，正在准备生成环境 |
+| 18 | `_send` 确认已发提示词 | `prompt_sent` 提示词已发送，等待模型受理 |
+| 25 | 页面出现停止按钮/模型受理 | `accepted` 模型已受理，正在理解素材与要求 |
+| 40 | 出现新的助手回复气泡 | `generating` 模型正在生成内容 |
+| 55 | 新视频占位卡/`videoWrapper` 出现（视频） | `rendering` 生成结果已出现，等待媒体就绪 |
+| 62 | 新附件已有可读源/尺寸 | `rendering` 同上（更接近可提取） |
+| 66 | 提取器开始读取原始附件 | `extracting` 正在读取原始图片/视频结果 |
+| 78 / 88 | 取得原始字节 / 写盘完成 | `extracting` → `saved_raw` 原始结果已落到本机 |
+| 92 | 进入后处理（ffmpeg/尺寸整理/元数据落库） | `finalizing` 正在保存成片与生成预览 |
+| 100 | 任务终态 completed | `completed` 图片/视频已生成并保存 |
+
+## 2. 多图参考入口在「图片素材」节点（按用户反馈调整）
+
+- **职责分离**：用户明确要求多图输入放在「图片素材」节点，不在图像生成节点里堆叠缩略图托盘。最终实现：`图片素材`节点（AssetNode）是唯一的本地多图上传/管理入口；图像生成节点不再有上传托盘、缩略图、预览复制，只保留一条紧凑的连接说明（如「已接入图片素材 · 3 张参考图将全部送入生成」）。
+- **图片素材多图**：`AssetNode.assets?: RefAsset[]`，兼容旧 `asset`（运行时 `asset` 镜像第一张，保证旧 API/旧存档）。隐藏 file input `multiple`，一次可选多张 JPG/PNG/WebP/GIF/AVIF/HEIC，每张≤40MiB，最多10张；再次选/拖入追加；`替换`重新选择整组，`移除`清空回 dropzone。节点内自适应网格 tiles（每张 contain 完整显示、不裁切），角标「已载入 N 张素材」，底部汇总首文件名等与总大小；旧单图仍按原布局一张 tile。
+- **一条橙线传整组**：模型 `outputValues(node,'image')` 输出 `assets[].dataUrl` 有序数组；`inputStates.image.values` 带整组值，`value` 仍为第一张 data URL（兼容端口预览/图生视频首帧）。图像生成节点的橙色端口只接一条，`runImage` 若上游是图片素材直接取全部（不拆成多条边、不重复预览）；上游若是生成式图像节点仍单张。图像生成/编辑请求 `images[]` 顺序=素材节点 tiles 顺序。@ 选择器与图像节点可读标签在提交前按实际附件映射为规范 `@ImageN`（无花括号）。
+- **视频同步**：视频生成全能参考的橙色端口若接多图图片素材，也按整组追加到 `images[]` 后再接本地托盘；视频编辑/续拍的附加参考图同样兼容整组（后端一直支持多图数组且视频原片排首）。文字提示的 @ 可读引用仍会按目标真实附件自动纳入/映射。
+- **持久化**：图片素材节点的上传资产沿用原工作流内联方式保存在节点 `assets`（自动保存/导出均保留，含多张），不再另设一套 IndexedDB 多图托盘；已移除的 `ImageRefTray` 不再渲染。旧 v3 草案的 `draftImages` 字段仅留作兼容读取，不是用户入口。缺图/未上传时图像编辑明确报错且零请求。
+
+## 2.1 全局响应式 / 自适应 / 弹性 / 网格 / 容器查询
+
+- `content-scroll` 设 `container-type:inline-size; container-name:workspace`；页面内容宽度自适应，不靠固定像素撑开。
+- 页面头部 `.page-header` 采用 flex-wrap + 弹性主标题/自适应操作区；窄容器自动换行、按钮均分伸缩；`.page-container` min-width:0/max-width:100%。
+- 工具栏 `.toolbar` 弹性换行，搜索框 `flex:1 1 220px`，窄屏占满一行；`.mini-stats` CSS Grid `repeat(auto-fit,minmax(min(150px,100%),1fr))`，窄到 132px 自动多行；`.detail-grid/.form-grid/.settings-grid` auto-fit 自适应网格。
+- 表格卡片 `min-width:0;max-width:100%`，`.table-scroll` 自身横向滚动而非截断页面；`.data-table` 保持可读最小宽度，窄屏不挤压列。长提示词三行省略但可 title 完整；cell/kv 值 `overflow-wrap:anywhere`，按钮组可换行。
+- 对话框 `DialogSurface` 最大宽高按视口 `calc(100vw/dvh - margin)`，body 可滚动、不越出屏幕；输入控件 max-width:100%。
+- `@container workspace (max-width:980px)`、`(max-width:680px)` 分级调整 padding、操作区、统计网格、搜索框和 Dialog；保留 `@media` 降级与横屏矮视口媒体高度自适应；支持 `prefers-reduced-motion`。
+- 画布节点本身沿用类型化端口 + 可缩放自由布局；素材 tiles、结果/预览媒体、任务/媒体卡片通过 grid/flex/contain 保持完整比例，不自造横向页面溢出。
+
+## 3. 响应速度、阶段进度与实时结果
+
+- **先查后等 + 自适应**：`runImage` 创建任务后立刻进入查询，250ms（刚提交）→450ms→750→1100ms；`runVideo` 250→500→850→1250ms。旧版是先固定睡 2500/3500ms 再首次查询，完成预览最坏多等一整个周期。
+- **只在实际变化时写节点**：进度/阶段码/文案/账号不变则不 commitNodes，避免每个计时 tick 都触发 autosave。`CanvasPage` 端口测量 useLayoutEffect 增加 `[nodes, edges, groups, view, libraryOpen]` 依赖，不再随 400ms `now` 计时器每次全量布局测量。
+- **图片批量实时呈现**：后端原本每张完成就更新 `task.images/progress`；前端现在轮询时读取 `current.images`，每出现新成片立即写入节点 `result/results/activeResultIndex`，同时 `run.status` 仍为 running，所以结果图与进度条可同屏显示，不必等最后一张。单图完成后同样立即显示；每张完成后无需再次提交。
+- **视频阶段实时呈现**：`RunProgress` 绑定 `node.run.progress/stageLabel`，轮询响应一有阶段变化就更新，`now` 每400ms刷新已用秒数。视频仅终态有完整文件 URL，后端录像完全落盘并完成后立即呈现，延迟由最坏3.5s降到亚秒级；不伪造生成中的视频帧。任务中心每0.9s查询，同一组件显示进度条、真实阶段、百分比、实时已用秒数；详情也显示阶段进度。
+- **实测（E2E v15 mock）**：批量图像慢场景观察到阶段 `[0,25,40,62,92]`，父任务仍 running 时前端已出现先完成的 `/v1/media/mock-edit-batch-*.png`；视频慢场景观察到阶段 `[2,15,18,40,66,90]`（mock 的 finalizing=92 在本轮 250ms 轮询采样中落在终态前最后可读值90；真实后端该步写92） 与阶段文案，完成即预览。整条工作流墙钟由 v14 的约8.7s降到此轮约2.9s（同机 mock，非上游云端提速承诺）。真实上游的等待仍由模型决定，本版优化的是本机检测、进度可见性与呈现延迟。
+
+## 4. 预览完整、比例正常、下载原片
+
+- **根因**：`.c-result video` 用了 `object-fit:cover`，又同时 `width:100%;max-height:168px`，9:16/方形等非横屏会被放大裁切/比例异常；图片虽 contain 也在扁框里缩成黑边。`.c-preview-block img/video` 有高度上限；输入素材预览用 cover；任务详情有内联 maxHeight 360。节点结果/预览无下载按钮。
+- **修复**：结果媒体统一放进 `.c-result-media`（flex 居中、overflow hidden 的圆角框），子 `img/video` 为 `width:auto;height:auto;max-width:100%;max-height:min(340px,52vh);object-fit:contain`，让浏览器按原始宽高比等比适配；视频不再 cover。批量/源素材/参考/omni/@缩略图改 contain 完整显示。`PreviewBody` 用 `.c-preview-media`，图片/视频最高 `min(520px,60vh)`/`min(460px,56vh)`，可完整放大竖屏且不出框。任务详情 `.result-media` 去掉内联 360，统一 `min(430px,62vh)` + 宽高 auto + contain。
+- **直接下载原始结果**：新增 `DownloadOriginal` 按钮复用现有 Electron `desktop.saveMedia(apiPath, filename)` → preload → main `media:save`，由主进程从本机后端 `/v1/media/...` 取原始 bytes，经原生另存框写盘；不是截图、不是缩略图、不重编码。URL 先相对运行时 base 解析取 pathname（兼容 public_base 绝对 URL），只允许 `/v1/media/`；演示模式提示不可用。
+- **按钮落点**：图像结果卡「下载原图」`image-download`；视频结果卡「下载原视频」`video-download`；输出预览图片/视频分别 `preview-download-image`/`preview-download-video`；任务中心行/详情下载；媒体库原有另存保留。批量图当前选中主图下载该张原图。
+
+## 5. 验证记录
+
+- **后端离线回归**：`tests/test_image_multi_reference.py` exit 0（单图旧保真措辞不变；3图生成提示含附件对照与【多图参考要求】、不得只用第一张；2图@模式；视频omni多图仍正常；阶段码表12/18/25/40/55/66/78/88/92/100、完成/失败文案）。既有 `test_muse_v2_models.py`、`test_reference_media.py`、`test_image_edit_size.py`、`test_image_reference_fidelity.py`、`test_async_images.py`、`test_video_omni_references.py`、`test_reference_limits.py` 全 exit 0；`py_compile app.py engine.py store.py` exit 0。
+- **类型/构建**：`npm run typecheck` exit 0；`npm run build` 成功，最终 dist `index-D5_Ua3QD.js` 1,007.06 kB、`index-DLCcrw7k.css` 119.15 kB、index.html 766 B。
+- **真实 Electron E2E v15**：[`evidence/canvas-e2e-v15.txt`](evidence/canvas-e2e-v15.txt) **exit 0、34 PASS、24 张画布截图、renderer errors none、CANVAS E2E PASS**。新增 §10f 实测：
+  - 空白画布只有图片素材、图像生成、视频生成、输出预览；图像生成节点内 `image-ref-tray`/`ref-file-input`/`image-ref-grid` 均不存在。向图片素材的 `multiple` 文件输入一次选 `playground-ref.png + canvas-result.png + canvas-edit-result.png`，节点内3个tile按序显示且 data URL 逐字节等于三张fixture，`data-count=3`、文案「已载入3张素材」、汇总「playground-ref.png 等3张」、提示3张会一起送下游。一条橙线接图像节点后，生成节点只显示紧凑「3 张参考图」note，不重复预览。
+  - 图像节点本地提示词用 @ 选择器插入3个可读文件名；生成模式请求 `/v1/images/tasks` 的 `prompt` 精确为 `融合 @Image1 的主角与 @Image2 的场景制作 @Image3 的产品海报`，`images[3]` 顺序/字节与素材节点相同，n=1/16:9/3k。
+  - 切图像编辑、n=4、提交另一段可读 @ 提示；请求 `/v1/images/edits` 同样带3图、规范 @Image1..3。观察到进度条 `[0,25,40,62,92]`，在父任务仍处理中时已出现先完成的 `mock-edit-batch` 成片，完成后4张缩略图、running进度条消失。
+  - 点击图像结果卡「下载原图」：stub 仅原生另存路径，主进程 `media:save` 真正写盘；probe `exists:true, actual:451990, expected:451990`，与原始 fixture `canvas-edit-result.png` `Buffer.equals` 为真，Toast「原始媒体已保存」。结果图与输出预览图 `naturalWidth/Height` 与渲染宽高比差<0.04、`objectFit=contain`、预览图完整在预览容器内；预览图下载按钮可见。
+  - 视频节点慢场景（仅E2E marker）观察到进度 `[2,15,18,40,66,90]` 与真实阶段文案；完成即渲染视频并清进度条。结果视频 `objectFit=contain` 且宽高比与 `videoWidth/videoHeight` 一致；输出预览视频同样 contain/不越界；预览节点「下载原视频」实际写出 `muse-canvas-e2e-….original-video.mp4`，与原始 `reel-1.mp4` `Buffer.equals` 为真。
+  - 整条工作流 mock 墙钟 v15 2602ms（v14 对应 8747ms；同机同mock，反映轮询/呈现改动，不代表上游模型速度承诺）。旧 v2.4–v2.6 的31条断言+新增3条=34全部通过；v2.6 `asset-replace` 仍真实经 file chooser 替换整组，新增 `asset-add-more` 为追加。
+  - 实拍 [`canvas-26-multiref-live-preview-download-1440.png`](screenshots/canvas-26-multiref-live-preview-download-1440.png)：图片素材节点3宫格、三按钮；图像节点紧凑来源note；结果与最终预览视频/图片完整比例；下载按钮可见。
+- **重新打包/真实 exe**：`npm run dist:dir` exit 0，[`evidence/package-v3.0-integrity.txt`](evidence/package-v3.0-integrity.txt) **INTEGRITY PASS**：exe 251,267,072 B mtime 2026-12-27 18:24:45；asar JS `index-D5_Ua3QD.js` 1,007,067 B sha256_16 `89f21768a437ac86`、CSS `index-DLCcrw7k.css` 119,151 B `06bb9744c28839c2`、index.html 766 B `1a54d8aa8006727d` 与 dist 逐字节一致；包内 app/engine/store 与源码一致并含多图参考要求、_task_stage/_task_view/observed_phases；bundle/CSS 含 asset-collage/asset-add-more、result-media/result-bar/download、run-progress、preview-media、container:workspace/inline-size/@container workspace。真实 exe [`packaged-smoke-v15.txt`](evidence/packaged-smoke-v15.txt) **exit 0、renderer errors none**：画布旧功能回归通过，图片素材替换/移除可命中，@ 菜单正常。新版本已启动：`Muse2API Studio.exe` PID 14492、后端 `pythonw.exe` PID 16488，`/healthz ok`、`/readyz ready accounts2`。
+- **未验证**：本轮未再次调用真实付费生成；真实上游阶段触发时点/多图模型实际出片质量、真实长任务界面主观流畅度需真机样片与Profiler继续观测。
+
+## 6. 未做/边界
+
+- 未取得上游数值型进度/完成 ETA，也未改动上游 CDP 抓帧通道；进度是后端观测阶段里程碑，非上游百分比。长时生成仍在 `generating` 阶段停留，但阶段文案、轮询与本地秒表真实更新，不会假报快完成。
+- 视频在终态文件落盘前无法显示最终视频帧；只缩短完成检测与呈现延迟。图片批量可逐张实时显示。无独立音频生成任务，音频仅作为参考输入或视频内的 AAC 音轨，随视频播放与原始下载。
+- 本轮 E2E 与单元测试使用 mock/离线，不消耗真实生成额度；多图成像质量的模型服从度、真实上游长任务各阶段触发时点仍以真实任务为准。

@@ -1913,6 +1913,14 @@ class MuseEngine:
                 milestone = 25 if seen_stop else 20
                 if cur_cnt > base_agent_cnt:
                     milestone = 40
+                # Finer *observed* phases after the model starts replying. These are not invented
+                # completion percentages: each step is triggered by a real DOM signal (media placeholder,
+                # new attachment source, or the extractor starting below). The UI shows both the phase
+                # label and elapsed seconds while the model is actively generating.
+                if pending_card:
+                    milestone = max(milestone, 55)
+                if unseen_atts:
+                    milestone = max(milestone, 62)
                 if milestone > progress_sent:
                     try:
                         on_progress(milestone)
@@ -3109,6 +3117,11 @@ class MuseEngine:
             raise MuseGenerationError("任务准备超时，已停止发送")
         if self._send(prompt) not in ("clicked", "enter-sent"):
             raise MuseGenerationError("提示词发送未确认，已停止生成")
+        if on_progress:
+            try:
+                on_progress(18)
+            except Exception:  # noqa: BLE001 - progress reporting must never break generation
+                pass
         os.makedirs(self.cfg.media_dir, exist_ok=True)
         base_media_att_cnt = 0
         for a in atts_before:
@@ -3138,6 +3151,11 @@ class MuseEngine:
             if not att:
                 self._debug_dump("no-attachment")
                 raise MuseGenerationError("等待生成超时，未出现新的生成结果")
+            if on_progress:
+                try:
+                    on_progress(66)
+                except Exception:  # noqa: BLE001
+                    pass
 
             try:
                 data = mime = url = None
@@ -3170,6 +3188,11 @@ class MuseEngine:
                     continue
 
                 if data:
+                    if on_progress:
+                        try:
+                            on_progress(78)
+                        except Exception:  # noqa: BLE001
+                            pass
                     ext = self._pick_ext(mime, url, expect)
                     name = f"{uuid.uuid4().hex}{ext}"
                     dst = os.path.join(self.cfg.media_dir, name)
@@ -3178,6 +3201,11 @@ class MuseEngine:
                     kind = "video" if ext in (".mp4", ".webm", ".mov") else "image"
                     if expect == "video" and kind != "video":
                         raise MuseGenerationError(f"期望生成视频，但提取成品类型为图片 ({ext})，拒绝以图片冒充视频交付")
+                    if on_progress:
+                        try:
+                            on_progress(88)
+                        except Exception:  # noqa: BLE001
+                            pass
                     return {"path": dst, "filename": name, "size": len(data), "ext": ext, "mime": mime,
                             "kind": kind,
                             "via": "blob", "attachment": att.get("tid"),
@@ -3201,6 +3229,11 @@ class MuseEngine:
                 kind = "video" if ext in (".mp4", ".webm", ".mov") else "image"
                 if expect == "video" and kind != "video":
                     raise MuseGenerationError(f"期望生成视频，但下载成品类型为图片 ({ext})，拒绝以图片冒充视频交付")
+                if on_progress:
+                    try:
+                        on_progress(88)
+                    except Exception:  # noqa: BLE001
+                        pass
                 return {"path": dst, "filename": name, "size": os.path.getsize(dst), "ext": ext, "mime": "",
                         "kind": kind,
                         "via": "download", "attachment": att.get("tid"),

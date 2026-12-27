@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  AlertTriangle, CheckCircle2, Clapperboard, Copy, Eye, FileImage, Film, Image as ImageIcon, ImagePlus, LoaderCircle,
+  AlertTriangle, CheckCircle2, Clapperboard, Copy, Download, Eye, FileImage, Film, Image as ImageIcon, ImagePlus, LoaderCircle,
   Layers, MessageSquareText, Play, SendHorizontal, Settings2, Sparkles, Trash2, Type, Upload, X,
 } from 'lucide-react';
 import { formatBytes } from '../lib/format';
@@ -15,7 +15,7 @@ import {
 } from './model';
 import { collectMentionAssets, filterMentionAssets, findMentionTrigger, makeMentionLabel, type MentionAsset } from './mentions';
 
-export interface BoundInput { connected: boolean; value: string; sourceLabel: string; sourceType?: CanvasNodeType; status?: RunStatus; }
+export interface BoundInput { connected: boolean; value: string; values?: string[]; sourceLabel: string; sourceType?: CanvasNodeType; status?: RunStatus; }
 export interface NodeInputStates { text?: BoundInput; image?: BoundInput; video?: BoundInput; }
 
 const ICONS: Record<CanvasNodeType, typeof Type> = {
@@ -44,6 +44,8 @@ interface Props {
   onPickFile: (file: File) => Promise<RefAsset | null>;
   onPickVideo: (file: File) => Promise<RefAsset | null>;
   onAddOmniRefs: (nodeId: string, files: File[], kind: 'image' | 'video') => Promise<void>;
+  onAddImageRefs: (nodeId: string, files: File[]) => Promise<void>;
+  onDownload: (url: string, filename?: string) => Promise<void>;
   /** True for video nodes and text prompts that directly feed a video node: show the @ picker for uploaded assets. */
   mentionsEnabled?: boolean;
 }
@@ -156,9 +158,9 @@ export function CanvasNodeView(props: Props) {
         {node.type === 'asset' ? <AssetBody node={node} onUpdate={onUpdate} onPickFile={props.onPickFile} /> : null}
         {node.type === 'videoAsset' ? <VideoAssetBody node={node} onUpdate={onUpdate} onPickVideo={props.onPickVideo} /> : null}
         {node.type === 'chat' ? <ChatBody node={node} nodes={nodes} inputs={inputs} now={now} onUpdate={onUpdate} onRun={onRun} /> : null}
-        {node.type === 'image' ? <ImageBody node={node} nodes={nodes} inputs={inputs} now={now} onUpdate={onUpdate} onRun={onRun} onPickFile={props.onPickFile} /> : null}
-        {node.type === 'video' ? <VideoBody node={node} nodes={nodes} inputs={inputs} now={now} onUpdate={onUpdate} onRun={onRun} onPickFile={props.onPickFile} onPickVideo={props.onPickVideo} onAddOmniRefs={props.onAddOmniRefs} /> : null}
-        {node.type === 'preview' ? <PreviewBody inputs={inputs} /> : null}
+        {node.type === 'image' ? <ImageBody node={node} nodes={nodes} inputs={inputs} now={now} onUpdate={onUpdate} onRun={onRun} onPickFile={props.onPickFile} onAddImageRefs={props.onAddImageRefs} onDownload={props.onDownload} /> : null}
+        {node.type === 'video' ? <VideoBody node={node} nodes={nodes} inputs={inputs} now={now} onUpdate={onUpdate} onRun={onRun} onPickFile={props.onPickFile} onPickVideo={props.onPickVideo} onAddOmniRefs={props.onAddOmniRefs} onDownload={props.onDownload} /> : null}
+        {node.type === 'preview' ? <PreviewBody inputs={inputs} onDownload={props.onDownload} /> : null}
 
         {runnable && node.run.status === 'error' && node.run.error ? (
           <div className="c-error-box" role="alert" data-testid={`node-error-${node.type}`}><AlertTriangle size={13} /><span>{node.run.error}</span></div>
@@ -343,33 +345,54 @@ function AssetBody({ node, onUpdate, onPickFile }: { node: AssetNode; onUpdate: 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [reading, setReading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const replaceModeRef = useRef(false);
   const running = node.run.status === 'running' || reading;
+  const refs = node.assets && node.assets.length ? node.assets : (node.asset ? [node.asset] : []);
+  const totalBytes = refs.reduce((sum, r) => sum + (Number(r.size) || 0), 0);
 
-  async function accept(files: FileList | File[] | null) {
-    if (reading || !files || !files.length) return;
-    const asset = await takePickedFile(files[0], onPickFile, setReading);
-    if (asset) onUpdate(node.id, { asset });
+  async function accept(files: FileList | File[] | null, replace = false) {
+    if (running || !files || !files.length) return;
+    const incoming = Array.from(files);
+    if (incoming.length === 1 && !incoming[0]) return;
+    setReading(true);
+    try {
+      const next = replace ? [] : [...refs];
+      for (const file of incoming) {
+        if (next.length >= OMNI_MAX_REFS) break;
+        const picked = await onPickFile(file);
+        if (picked && !next.some((r) => r.id === picked.id)) next.push(picked);
+      }
+      if (next.length !== refs.length || incoming.length === 1 || replace) onUpdate(node.id, { assets: next, asset: next[0] });
+    } finally { setReading(false); }
   }
 
   return (
     <>
-      <input ref={inputRef} type="file" accept={ACCEPTED_IMAGE_TYPES} hidden data-testid="asset-file-input"
-        onChange={(e) => { const files = e.target.files; if (files) void accept(files); e.currentTarget.value = ''; }} />
-      {node.asset ? (
+      <input ref={inputRef} type="file" accept={ACCEPTED_IMAGE_TYPES} multiple hidden data-testid="asset-file-input" data-multiple="true"
+        onChange={(e) => { const files = e.target.files; const replace = replaceModeRef.current; replaceModeRef.current = false; if (files) void accept(files, replace); e.currentTarget.value = ''; }} />
+      {refs.length ? (
         <>
-          <div className="c-asset-preview" data-testid="asset-preview">
-            <img src={node.asset.dataUrl} alt={node.asset.name} />
-            <span className="c-asset-badge">已载入素材</span>
+          <div className={`c-asset-collage${refs.length > 1 ? ' is-multi' : ''}`} data-testid="asset-preview" data-count={refs.length} onDragOver={(e) => { e.preventDefault(); setDragOver(true); }} onDragLeave={() => setDragOver(false)} onDrop={(e) => { e.preventDefault(); setDragOver(false); void accept(e.dataTransfer.files); }}>
+            <div className="c-asset-tiles" style={{ gridTemplateColumns: `repeat(${Math.min(refs.length, refs.length === 1 ? 1 : 2)}, minmax(0, 1fr))` }}>
+              {refs.map((r, i) => (
+                <div className="c-asset-tile" key={r.id} data-testid={`asset-tile-${i}`}>
+                  <img src={r.dataUrl} alt={r.name} />
+                  {i === 0 ? <span className="c-asset-badge">{refs.length > 1 ? `已载入 ${refs.length} 张素材` : '已载入素材'}</span> : null}
+                </div>
+              ))}
+            </div>
             <div className="c-asset-meta">
-              <span className="c-asset-name" title={node.asset.name}>{node.asset.name}</span>
-              <span className="c-asset-size">{formatBytes(node.asset.size)}</span>
+              <span className="c-asset-name" title={refs.map((r) => r.name).join('、')}>{refs.length === 1 ? refs[0].name : `${refs[0].name} 等 ${refs.length} 张`}</span>
+              <span className="c-asset-size" data-testid="asset-total-size">{formatBytes(totalBytes)}</span>
             </div>
           </div>
-          {/* Same visible 替换 / 移除 controls as 视频素材. Kept outside the fixed-height overflow:hidden preview so they are never clipped. */}
+          {/* Same visible 替换 / 移除 controls as 视频素材. Kept outside the preview so they are never clipped. */}
           <div className="c-asset-actions c-image-asset-actions" data-testid="asset-actions">
-            <button type="button" className="c-mini-btn" onClick={() => inputRef.current?.click()} disabled={running} data-testid="asset-replace"><Upload size={12} />替换</button>
-            <button type="button" className="c-mini-btn danger" onClick={() => onUpdate(node.id, { asset: undefined })} disabled={running} data-testid="asset-remove"><X size={12} />移除</button>
+            <button type="button" className="c-mini-btn" onClick={() => { replaceModeRef.current = false; inputRef.current?.click(); }} disabled={running || refs.length >= OMNI_MAX_REFS} data-testid="asset-add-more"><ImagePlus size={12} />添加</button>
+            <button type="button" className="c-mini-btn" onClick={() => { replaceModeRef.current = true; inputRef.current?.click(); }} disabled={running} data-testid="asset-replace"><Upload size={12} />替换</button>
+            <button type="button" className="c-mini-btn danger" onClick={() => onUpdate(node.id, { asset: undefined, assets: undefined })} disabled={running} data-testid="asset-remove"><X size={12} />移除</button>
           </div>
+          <div className="c-asset-multi-hint" data-testid="asset-multi-hint">{refs.length > 1 ? `${refs.length} 张图片会按顺序一起送入下游，每张独立作参考` : '可一次选择多张；再次上传/拖入会追加，最多 10 张'}</div>
         </>
       ) : (
         <button type="button" className={`c-dropzone${dragOver ? ' is-over' : ''}`} disabled={reading}
@@ -378,12 +401,12 @@ function AssetBody({ node, onUpdate, onPickFile }: { node: AssetNode; onUpdate: 
           onDragLeave={() => setDragOver(false)}
           onDrop={(e) => { e.preventDefault(); setDragOver(false); void accept(e.dataTransfer.files); }}>
           {reading ? <LoaderCircle size={22} className="spin" /> : <FileImage size={22} />}
-          <span className="c-drop-title">{reading ? '正在读取图片…' : '点击上传，或把图片拖到这里'}</span>
-          <span className="c-drop-hint">JPG / PNG / WebP / GIF / AVIF / HEIC<br />单张 ≤ 40 MB · 仅在本机处理</span>
+          <span className="c-drop-title">{reading ? '正在读取图片…' : '点击上传，或把多张图片拖到这里'}</span>
+          <span className="c-drop-hint">JPG / PNG / WebP / GIF / AVIF / HEIC · 单张 ≤ 40 MB · 可多选<br />多图统一由本节点输出，接到下游即可一起作参考</span>
         </button>
       )}
-      <div className="c-prompt-foot"><span className={node.asset ? 'c-live-dot' : 'c-idle-dot'} /><span>{node.asset ? '素材已就绪，可接入图像编辑或图生视频' : '上传后从右侧端口输出图像'}</span></div>
-      {node.asset ? <div className="c-status-line success"><CheckCircle2 size={12} /><span>素材就绪 · 可从右侧端口连出</span></div> : null}
+      <div className="c-prompt-foot"><span className={refs.length ? 'c-live-dot' : 'c-idle-dot'} /><span>{refs.length ? (refs.length > 1 ? `${refs.length} 张素材已就绪，可从右侧端口一起输出` : '素材已就绪，可接入图像编辑或图生视频') : '上传后从右侧端口输出图像'}</span></div>
+      {refs.length ? <div className="c-status-line success"><CheckCircle2 size={12} /><span>{refs.length > 1 ? `${refs.length} 张图片就绪 · 多图参考` : '素材就绪 · 可从右侧端口连出'}</span></div> : null}
     </>
   );
 }
@@ -500,6 +523,77 @@ function RefImageInput({ node, input, onUpdate, onPickFile, label }: { node: Ima
           <span className="c-drop-hint">单张 ≤ 40 MB · 按原图送入本机后端</span>
         </button>
       )}
+    </div>
+  );
+}
+
+/* ------------------------------ v3.0 multi-image reference tray ------------------------------ */
+
+function ImageRefTray({ node, inputs, onUpdate, onAddImageRefs }: {
+  node: ImageNode; inputs: NodeInputStates; onUpdate: Props['onUpdate']; onAddImageRefs: Props['onAddImageRefs'];
+}) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [reading, setReading] = useState(false);
+  const running = node.run.status === 'running';
+  const refs = (node.draftImages || []).filter((r) => /^data:image\//.test(r.dataUrl || ''));
+  const bound = Boolean(inputs.image?.connected);
+  const boundUrl = bound && inputs.image?.value ? mediaUrl(inputs.image.value) : '';
+  const total = refs.length + (bound ? 1 : 0);
+  const missing = (node.draftImageIds || []).filter((id) => !refs.some((r) => r.id === id)).length;
+  async function accept(files: FileList | File[] | null) {
+    if (running || reading || !files || !files.length) return;
+    setReading(true);
+    try { await onAddImageRefs(node.id, Array.from(files)); } finally { setReading(false); }
+  }
+  function removeLocal(id: string) {
+    if (running) return;
+    const left = refs.filter((r) => r.id !== id);
+    onUpdate(node.id, { draftImages: left, draftImageIds: left.map((r) => r.id) });
+  }
+  return (
+    <div className="c-image-ref-tray" data-testid="image-ref-tray">
+      <input ref={inputRef} type="file" accept={ACCEPTED_IMAGE_TYPES} multiple hidden data-testid="ref-file-input" data-multiple="true"
+        onChange={(e) => { const files = e.target.files; if (files) void accept(files); e.currentTarget.value = ''; }} />
+      <div className="c-image-ref-head"><span>参考图（可多选）</span><span className="c-image-ref-count" data-testid="image-ref-count">已选 {total}/{OMNI_MAX_REFS}{bound ? ' · 含端口 1 张' : ''}</span></div>
+      {bound ? (
+        boundUrl ? (
+          <div className="c-ref-preview c-image-ref-bound" data-testid="bound-ref-preview">
+            <img src={boundUrl} alt="来自上游的参考图" />
+            <span className="c-ref-caption"><ImageIcon size={11} />@Image1 · 来自 · {inputs.image?.sourceLabel || '上游'}</span>
+          </div>
+        ) : <div className="c-ref-waiting" data-testid="bound-ref-waiting"><LoaderCircle size={15} className={running ? 'spin' : ''} /><span>等待「{inputs.image?.sourceLabel || '上游'}」输出参考图…</span></div>
+      ) : null}
+      {refs.length ? (
+        <div className="c-image-ref-grid" data-testid="image-ref-grid">
+          {refs.map((r, i) => {
+            const n = i + (bound ? 2 : 1);
+            return (
+              <div className="c-image-ref-card" key={r.id} data-testid={`image-ref-card-${n}`}>
+                <div className="c-image-ref-thumb">
+                  <img src={r.dataUrl} alt={r.name} />
+                  <span className="c-ref-token">@Image{n}</span>
+                  <button type="button" className="c-ref-remove" data-testid={`image-ref-remove-${n}`} title={`移除参考图「${r.name}」`} aria-label="移除参考图" disabled={running} onClick={() => removeLocal(r.id)}><X size={11} /></button>
+                </div>
+                <span className="c-image-ref-name" title={r.name}>{r.name}</span>
+                <span className="c-image-ref-size">{formatBytes(r.size)}</span>
+              </div>
+            );
+          })}
+        </div>
+      ) : !bound ? (
+        <button type="button" className="c-dropzone compact" onClick={() => inputRef.current?.click()} disabled={reading || running} data-testid="image-ref-dropzone">
+          {reading ? <LoaderCircle size={18} className="spin" /> : <ImagePlus size={18} />}
+          <span className="c-drop-title">{reading ? '正在读取图片…' : '点击一次选择一张或多张参考图'}</span>
+          <span className="c-drop-hint">JPG / PNG / WebP / GIF / AVIF / HEIC · 单张 ≤40 MB</span>
+        </button>
+      ) : null}
+      {missing > 0 ? <div className="c-omni-warning" data-testid="image-ref-missing">有 {missing} 张本地上传参考图未能从缓存恢复，请移除后重新上传。</div> : null}
+      <div className="c-image-ref-actions">
+        <button type="button" className="c-omni-add is-image" data-testid="image-ref-add" disabled={running || reading || total >= OMNI_MAX_REFS} onClick={() => inputRef.current?.click()}>
+          {reading ? <LoaderCircle size={12} className="spin" /> : <ImagePlus size={12} />}<span>{reading ? '正在读取参考图…' : (refs.length ? '继续添加参考图（可多选）' : '添加参考图（可多选）')}</span>
+        </button>
+        <span className="c-image-ref-hint">按上述顺序送入 images[]{bound ? '：端口图 @Image1，本地顺延' : ''}</span>
+      </div>
     </div>
   );
 }
@@ -747,9 +841,34 @@ function ChatBody({ node, nodes, inputs, onUpdate, onRun }: { node: ChatNode; no
   );
 }
 
+/* ------------------------------ live progress + original-result download ------------------------------ */
+
+function RunProgress({ run, now, testid }: { run: CanvasNode['run']; now: number; testid: string }) {
+  if (run.status !== 'running') return null;
+  const progress = Math.max(0, Math.min(100, Number(run.progress) || 0));
+  const seconds = Math.max(0, Math.floor((now - (run.startedAt || now)) / 1000));
+  return (
+    <div className="c-run-progress" data-testid={testid} data-progress={progress} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
+      <div className="c-run-progress-head"><span>{run.stageLabel || run.statusText || '生成中'}</span><b>{progress > 0 ? `${progress}%` : '…'}</b></div>
+      <div className="c-run-progress-track"><i style={{ width: `${Math.max(3, progress)}%` }} data-testid={`${testid}-bar`} /></div>
+      <div className="c-run-progress-foot"><span>已用时 {seconds} 秒</span><span>阶段进度 · 随实际生成事件更新</span></div>
+    </div>
+  );
+}
+
+function DownloadOriginal({ url, filename, onDownload, testid, label = '下载原图' }: { url: string; filename?: string; onDownload: Props['onDownload']; testid: string; label?: string }) {
+  const [busy, setBusy] = useState(false);
+  async function save() {
+    if (busy || !url) return;
+    setBusy(true);
+    try { await onDownload(url, filename); } finally { setBusy(false); }
+  }
+  return <button type="button" className="c-download-btn" data-testid={testid} onClick={(e) => { e.stopPropagation(); void save(); }} disabled={busy} title="直接保存后端生成的原始媒体文件（非缩略图、非截图）"><Download size={11} />{busy ? '保存中…' : label}</button>;
+}
+
 /* ------------------------------ image node ------------------------------ */
 
-function ImageBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile }: { node: ImageNode; nodes: CanvasNode[]; inputs: NodeInputStates; now: number; onUpdate: Props['onUpdate']; onRun: Props['onRun']; onPickFile: Props['onPickFile'] } & PickProps) {
+function ImageBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onAddImageRefs, onDownload }: { node: ImageNode; nodes: CanvasNode[]; inputs: NodeInputStates; now: number; onUpdate: Props['onUpdate']; onRun: Props['onRun']; onPickFile: Props['onPickFile']; onAddImageRefs: Props['onAddImageRefs']; onDownload: Props['onDownload'] } & PickProps) {
   const running = node.run.status === 'running';
   const sizes = node.mode === 'edit' ? IMAGE_EDIT_SIZES : IMAGE_SIZES;
   const resolution = node.resolution || DEFAULT_IMAGE_RESOLUTION;
@@ -823,11 +942,17 @@ function ImageBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile }: { 
       </div>
       <div className="c-prompt-slot">
         <div className="c-label-row"><FieldLabel>{node.mode === 'edit' ? '编辑要求' : '画面提示词'}</FieldLabel><span className="c-label-note">{inputs.text?.connected ? '上游文本优先' : '本地输入'}</span></div>
-        <BoundPrompt input={inputs.text || { connected: false, value: '', sourceLabel: '' }} nodeId={node.id} draft={node.draftPrompt} onUpdate={onUpdate} placeholder={node.mode === 'edit' ? '描述要如何修改图片…（未连接文本节点时使用）' : '描述主体、光线、材质与构图…（未连接文本节点时使用）'} />
+        <BoundPrompt input={inputs.text || { connected: false, value: '', sourceLabel: '' }} nodeId={node.id} draft={node.draftPrompt} onUpdate={onUpdate}
+          placeholder={node.mode === 'edit' ? '描述要如何修改图片…（未连接文本节点时使用）' : '描述主体、光线、材质与构图…（未连接文本节点时使用）'}
+          mention={{ assets: collectMentionAssets(nodes), mentions: node.draftMentions || [], onChange: (draftPrompt, draftMentions) => onUpdate(node.id, { draftPrompt, draftMentions }) }} />
       </div>
-      {node.mode === 'edit' ? (
-        <div className="c-ref-section"><div className="c-label-row"><FieldLabel>参考原图</FieldLabel><span className="c-label-note">{inputs.image?.connected ? '来自上游图像' : '本地上传'}</span></div>
-          <RefImageInput node={node} input={inputs.image} onUpdate={onUpdate} onPickFile={onPickFile} label="参考图" />
+      <div className="c-ref-section" data-testid="image-ref-section">
+          {inputs.image?.connected ? (
+            <div className="c-ref-linked-note" data-testid="image-ref-linked-note"><ImageIcon size={13} /><span>已接入图片素材「{inputs.image.sourceLabel || '上游'}」 · <b>{Math.max(1, inputs.image.values?.length || 1)} 张参考图</b>将全部送入生成</span></div>
+          ) : (
+            <div className="c-ref-linked-note is-empty" data-testid="image-ref-linked-empty"><ImageIcon size={13} /><span>{node.mode === 'edit' ? '请把左侧「图片素材」节点的橙色图像输出接到上方「参考图输入」' : '想做多图参考？在左侧「图片素材」节点一次上传多张，再把橙色输出接到上方参考图输入'}</span></div>
+          )}
+          {node.mode === 'edit' ? (<>
           <button type="button" role="switch" aria-checked={cleanOutput} disabled={running} data-testid="image-clean-toggle"
             className={`c-switch c-clean-toggle${cleanOutput ? ' is-on' : ''}`}
             title={cleanOutput ? '已开启：只清除叠加在画面上的水印、签名与广告角标，商品包装上的标签/条码保留。提示词明确要加文案时后端会自动停用去字，避免把标签抹掉。' : '已关闭：只提交你的提示词和尺寸要求，不追加去水印要求。'}
@@ -836,12 +961,16 @@ function ImageBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile }: { 
             <span>{cleanOutput ? '纯净输出 · 仅去叠加水印，保留商品标签' : '保留文案 · 不追加去字要求'}</span>
           </button>
           {cleanNotice ? <div className="c-clean-notice" role="status" data-testid="image-clean-notice"><AlertTriangle size={11} /><span>{cleanNotice}</span></div> : null}
+          </>) : null}
         </div>
-      ) : null}
       {result ? (
         <div className="c-result" data-testid="image-result">
-          <img src={mediaUrl(result.url)} alt={result.note || '生成的图片'} data-testid="image-result-img" />
-          <div className="c-result-caption"><CheckCircle2 size={12} /><span>已保存到媒体库{result.width && result.height ? ` · 输出 ${result.width}×${result.height} px` : ''}{result.upstreamWidth && result.upstreamHeight && result.width && result.height && (result.upstreamWidth !== result.width || result.upstreamHeight !== result.height) ? ` · 上游原图 ${result.upstreamWidth}×${result.upstreamHeight} 等比放大` : ''}{result.elapsed !== undefined ? ` · ${result.elapsed}s` : ''}</span></div>
+          <div className={`c-result-media${running ? ' is-live' : ''}`} data-testid="image-result-media">
+            <img src={mediaUrl(result.url)} alt={result.note || '生成的图片'} data-testid="image-result-img" decoding="async" />
+            {running ? <span className="c-result-live-badge"><LoaderCircle size={11} className="spin" />绘制中 · 已出 {batchResults.length}/{Math.max(batchCount, batchResults.length)} 张</span> : null}
+          </div>
+          <div className="c-result-bar"><div className="c-result-caption"><CheckCircle2 size={12} /><span>{running ? '本批已成片已实时显示' : '已保存到媒体库'}{result.width && result.height ? ` · 输出 ${result.width}×${result.height} px` : ''}{result.upstreamWidth && result.upstreamHeight && result.width && result.height && (result.upstreamWidth !== result.width || result.upstreamHeight !== result.height) ? ` · 上游原图 ${result.upstreamWidth}×${result.upstreamHeight} 等比放大` : ''}{result.elapsed !== undefined ? ` · ${result.elapsed}s` : ''}</span></div><DownloadOriginal url={result.url} filename={result.filename} onDownload={onDownload} testid="image-download" label="下载原图" /></div>
+          {running ? <RunProgress run={node.run} now={now} testid="image-run-progress" /> : null}
           {resultSlots.length > 1 ? (
             <div className="c-batch-gallery" data-testid="image-batch-gallery">
               {resultSlots.map((r, i) => r ? (
@@ -858,7 +987,7 @@ function ImageBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile }: { 
           {result.sizeWarning ? <div className="c-result-warning" role="status" data-testid="image-size-warning"><AlertTriangle size={11} /><span>{result.sizeWarning}</span></div> : null}
         </div>
       ) : running ? (
-        <div className="c-result-wait is-live" data-testid="image-progress"><span className="c-result-wait-icon"><LoaderCircle size={24} className="spin" /></span><span className="c-result-wait-title">MUSE 正在绘制画面</span><span className="c-result-wait-desc">{node.run.statusText || '正在提交任务…'}<br />已等待 {Math.max(0, Math.floor((now - (node.run.startedAt || now)) / 1000))} 秒 · 完成后自动展示</span></div>
+        <div className="c-result-wait is-live" data-testid="image-progress"><span className="c-result-wait-icon"><LoaderCircle size={24} className="spin" /></span><span className="c-result-wait-title">MUSE 正在绘制画面</span><span className="c-result-wait-desc">{node.run.statusText || '正在提交任务…'}<br />已等待 {Math.max(0, Math.floor((now - (node.run.startedAt || now)) / 1000))} 秒 · 出图即实时显示</span><RunProgress run={node.run} now={now} testid="image-run-progress" /></div>
       ) : node.run.status === 'error' ? null : (
         <div className="c-result-wait" data-testid="image-empty"><span className="c-result-wait-icon"><ImageIcon size={22} /></span><span className="c-result-wait-title">准备生成第一张图片</span><span className="c-result-wait-desc">{node.mode === 'edit' ? '连接图片素材或上传参考原图，写下修改要求后运行。' : '写好画面提示词后点击下方按钮；也可以从上游客串接提示词。'}</span></div>
       )}
@@ -868,7 +997,7 @@ function ImageBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile }: { 
 
 /* ------------------------------ video node ------------------------------ */
 
-function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPickVideo, onAddOmniRefs }: { node: VideoNode; nodes: CanvasNode[]; inputs: NodeInputStates; now: number; onUpdate: Props['onUpdate']; onRun: Props['onRun']; onPickFile: Props['onPickFile']; onPickVideo: Props['onPickVideo']; onAddOmniRefs: Props['onAddOmniRefs'] } & PickProps) {
+function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPickVideo, onAddOmniRefs, onDownload }: { node: VideoNode; nodes: CanvasNode[]; inputs: NodeInputStates; now: number; onUpdate: Props['onUpdate']; onRun: Props['onRun']; onPickFile: Props['onPickFile']; onPickVideo: Props['onPickVideo']; onAddOmniRefs: Props['onAddOmniRefs']; onDownload: Props['onDownload'] } & PickProps) {
   const running = node.run.status === 'running';
   const mode = node.mode;
   const fromImage = mode === 'image';
@@ -960,11 +1089,11 @@ function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPi
       ) : null}
       {result ? (
         <div className="c-result" data-testid="video-result">
-          <video src={mediaUrl(result.url)} controls playsInline preload="metadata" data-testid="video-result-el" />
-          <div className="c-result-caption"><CheckCircle2 size={12} /><span>已保存到媒体库{result.sourceMode === 'video' ? ` · ${result.videoAction === 'extend' ? '续拍原片' : '编辑原片'}` : result.sourceMode === 'omni' ? ' · 全能参考' : ''}{result.elapsed !== undefined ? ` · ${result.elapsed}s` : ''}{result.bytes ? ` · ${formatBytes(result.bytes)}` : ''}</span></div>
+          <div className="c-result-media is-video" data-testid="video-result-media"><video src={mediaUrl(result.url)} controls playsInline preload="metadata" data-testid="video-result-el" /></div>
+          <div className="c-result-bar"><div className="c-result-caption"><CheckCircle2 size={12} /><span>已保存到媒体库{result.sourceMode === 'video' ? ` · ${result.videoAction === 'extend' ? '续拍原片' : '编辑原片'}` : result.sourceMode === 'omni' ? ' · 全能参考' : ''}{result.elapsed !== undefined ? ` · ${result.elapsed}s` : ''}{result.bytes ? ` · ${formatBytes(result.bytes)}` : ''}</span></div><DownloadOriginal url={result.url} filename={result.filename} onDownload={onDownload} testid="video-download" label="下载原视频" /></div>
         </div>
       ) : running ? (
-        <div className="c-result-wait is-live" data-testid="video-progress"><span className="c-result-wait-icon"><LoaderCircle size={24} className="spin" /></span><span className="c-result-wait-title">{fromOmni ? 'MUSE 正在按多元素材创作' : fromVideo ? 'MUSE 正在处理参考视频' : 'MUSE 正在渲染视频'}</span><span className="c-result-wait-desc">{node.run.statusText || '正在创建视频任务…'}<br />已等待 {Math.max(0, Math.floor((now - (node.run.startedAt || now)) / 1000))} 秒 · 通常需要 1–3 分钟</span></div>
+        <div className="c-result-wait is-live" data-testid="video-progress"><span className="c-result-wait-icon"><LoaderCircle size={24} className="spin" /></span><span className="c-result-wait-title">{fromOmni ? 'MUSE 正在按多元素材创作' : fromVideo ? 'MUSE 正在处理参考视频' : 'MUSE 正在渲染视频'}</span><span className="c-result-wait-desc">{node.run.statusText || '正在创建视频任务…'}<br />已等待 {Math.max(0, Math.floor((now - (node.run.startedAt || now)) / 1000))} 秒 · 成片就绪即自动显示</span><RunProgress run={node.run} now={now} testid="video-run-progress" /></div>
       ) : node.run.status === 'error' ? null : (
         <div className="c-result-wait" data-testid="video-empty"><span className="c-result-wait-icon"><Clapperboard size={22} /></span><span className="c-result-wait-title">{fromOmni ? '准备全能参考创作' : fromVideo ? `准备${action === 'extend' ? '续拍' : '编辑'}参考视频` : '准备生成第一段视频'}</span><span className="c-result-wait-desc">{fromOmni ? '用「添加参考图/参考视频」一次选多张、多段，或把图片素材/视频素材接到上方端口；在提示词里用 @Image1、@Video1 指定用途后运行。' : fromVideo ? `连接上游生成的视频或上传参考视频，写下${action === 'extend' ? '续拍' : '修改'}要求后运行；成品可继续接到下一个视频节点。` : fromImage ? '连接上游生成的图片或上传首帧，写下运动描述后运行。' : '写下镜头与动作描述后点击下方按钮，成品会自动保存到媒体库。'}</span></div>
       )}
@@ -974,7 +1103,7 @@ function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPi
 
 /* ------------------------------ terminal output preview ------------------------------ */
 
-function PreviewBody({ inputs }: { inputs: NodeInputStates }) {
+function PreviewBody({ inputs, onDownload }: { inputs: NodeInputStates; onDownload: Props['onDownload'] }) {
   const slots = ([
     { kind: 'video' as const, label: '视频', input: inputs.video },
     { kind: 'image' as const, label: '图像', input: inputs.image },
@@ -1007,16 +1136,16 @@ function PreviewBody({ inputs }: { inputs: NodeInputStates }) {
         if (kind === 'video') {
           return (
             <div key={kind} className="c-preview-block" data-preview-kind="video">
-              <video src={mediaUrl(value)} controls playsInline preload="metadata" data-testid="preview-video" aria-label={`${source.sourceLabel} 输出的视频`} />
-              <div className="c-preview-meta"><Clapperboard size={11} /><span>来自 · {source.sourceLabel}</span></div>
+              <div className="c-preview-media is-video"><video src={mediaUrl(value)} controls playsInline preload="metadata" data-testid="preview-video" aria-label={`${source.sourceLabel} 输出的视频`} /></div>
+              <div className="c-preview-meta"><Clapperboard size={11} /><span>来自 · {source.sourceLabel}</span><DownloadOriginal url={value} onDownload={onDownload} testid="preview-download-video" label="下载原视频" /></div>
             </div>
           );
         }
         if (kind === 'image') {
           return (
             <div key={kind} className="c-preview-block" data-preview-kind="image">
-              <img src={mediaUrl(value)} alt={`${source.sourceLabel} 输出的图像`} data-testid="preview-image" />
-              <div className="c-preview-meta"><ImageIcon size={11} /><span>来自 · {source.sourceLabel}</span></div>
+              <div className="c-preview-media"><img src={mediaUrl(value)} alt={`${source.sourceLabel} 输出的图像`} data-testid="preview-image" decoding="async" /></div>
+              <div className="c-preview-meta"><ImageIcon size={11} /><span>来自 · {source.sourceLabel}</span><DownloadOriginal url={value} onDownload={onDownload} testid="preview-download-image" label="下载原图" /></div>
             </div>
           );
         }
