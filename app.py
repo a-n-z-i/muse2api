@@ -670,6 +670,10 @@ class VideoRequest(BaseModel):
     files: list | None = None
     image_url: Any = None
     reference_image: str | None = None
+    # Optional ordered display names for the actual references (same order as images[], then videos[]/audios[]/files[]).
+    # The desktop canvas sends its readable @filename mentions here so the upstream prompt can state "@Image1 = 灭霸.png".
+    # External OpenAI-compatible callers may omit it; unknown fields would otherwise be dropped by Pydantic.
+    reference_labels: list | None = None
 
 
 class ChatMessage(BaseModel):
@@ -872,14 +876,27 @@ _KIND_TAGS = {"image": "Image", "video": "Video", "audio": "Audio"}
 _REFERENCE_TOKEN = re.compile(r"\[(?:图|视频|音频|文档)\d+\]|@(?:Image|Video|Audio)\d+", re.I)
 
 
-def _reference_legend(kinds: list[str]) -> str:
+def _clean_reference_labels(labels: list | None, count: int) -> list[str]:
+    """One safe display alias per prepared reference, in upload order. Never raises on external input."""
+    out: list[str] = []
+    source = labels if isinstance(labels, (list, tuple)) else ()
+    for i in range(count):
+        raw = source[i] if i < len(source) and isinstance(source[i], str) else ""
+        text = re.sub(r"[\x00-\x1f\x7f]+", " ", raw).strip().lstrip("@").strip()
+        out.append(text[:80])
+    return out
+
+
+def _reference_legend(kinds: list[str], labels: list | None = None) -> str:
     seen: collections.Counter = collections.Counter()
+    aliases = _clean_reference_labels(labels, len(kinds))
     parts = []
     for index, kind in enumerate(kinds, 1):
         seen[kind] += 1
         tag = _KIND_TAGS.get(kind)
         label = f"[{_KIND_TOKENS[kind]}{seen[kind]}]" + (f" / @{tag}{seen[kind]}" if tag else "")
-        parts.append(f"{label} 是第 {index} 个附件（{_KIND_LABELS[kind][1]}）")
+        alias = f"（用户原文引用名：{aliases[index - 1]}）" if aliases[index - 1] else ""
+        parts.append(f"{label}{alias} 是第 {index} 个附件（{_KIND_LABELS[kind][1]}）")
     return "附件对照：" + "，".join(parts)
 
 
@@ -1801,7 +1818,31 @@ def _needs_chinese_speech_segmentation(user_prompt: str, dur: int) -> bool:
     return bool(_ZH_SPEECH_CUE_RE.search(cleaned))
 
 
-def build_video_prompt(r: VideoRequest, kinds: list[str] | None = None) -> str:
+# 2026-12-28：真实成片（task_d420baed0c1e456e9416）证明三张附件 3/3 已挂载并发送，但用户 brief 写的是
+# “原创成年男性/拟人化水獭 + 全新外貌”，与附件里的角色卡（灭霸.png / 小浣熊.png）完全不同：模型按文字另画了
+# 新人，只把与文字相符的 @Image3 梅江桥场景照搬。全能参考必须明确“参考图外观是唯一依据、冲突文字让位”。
+_VIDEO_IMAGE_AUTHORITY = (
+    "【参考图外观最高优先级】凡被 @ImageN / [图N] 指定为人物、角色、主体、服装或场景的参考图，"
+    "其画面就是外观与身份的唯一依据：视频里必须还是附件里的同一个角色或主体，直接沿用附件里实际画出的"
+    "脸型五官、年龄感、肤色或毛发颜色、发型与发量、物种、体型、服装款式配色、配饰、刺绣文字图案与场景结构。"
+    "若下面的用户文字写了不同的外貌、身份、服装、体型，或出现“原创角色/重新设计/全新形象”等与附件不一致的描述，"
+    "一律以参考图画面的外观为准，忽略那些冲突的文字外貌描写；角色名字只当作称呼，"
+    "文字仅用于安排动作、表演、表情、镜头、时长、光线与氛围，不得照文字另造新人物或替换角色。"
+    "只有用户明确点名要修改 @ImageN 的某一处特征时才改该处，其余仍与参考图一致"
+)
+
+
+def video_reference_labels(mode: str | None, labels: list | None, kinds: list[str]) -> list[str]:
+    """把调用方按上传顺序给的引用别名对齐到视频附件实际顺序（编辑/续拍时视频排最前）。"""
+    clean = _clean_reference_labels(labels, len(kinds))
+    if (mode or "").strip().lower() in _VIDEO_REFERENCE_FIRST_MODES:
+        order = sorted(range(len(kinds)), key=lambda i: 0 if kinds[i] == "video" else 1)
+        return [clean[i] for i in order]
+    return clean
+
+
+def build_video_prompt(r: VideoRequest, kinds: list[str] | None = None,
+                       reference_labels: list | None = None) -> str:
     user_prompt = r.prompt.strip()
     ar = (r.aspect_ratio or "").strip().lower()
     sz = (r.size or "").strip().lower()
@@ -1810,23 +1851,24 @@ def build_video_prompt(r: VideoRequest, kinds: list[str] | None = None) -> str:
     refs = _video_references(r)
     has_ref = bool(refs)
     kinds = kinds or ["image"] * len(refs)
+    labels = _clean_reference_labels(reference_labels, len(kinds))
     omni_reference = is_video_omni_reference_mode(r.video_mode)
     if omni_reference and has_ref:
         # 全能参考不套用「单图固定作首帧」「第一张起始画面」或「视频一定是底片」的默认假设：
         # 每张图/每段视频/音频都由用户提示中的 @ 名称决定用途，模型必须把它们作为创作素材实际使用。
         reference_instruction = (
             f"基于我本次上传的参考素材（{_describe_kinds(kinds)}）进行全能参考视频创作"
-            f"（{_reference_legend(kinds)}；只使用本次上传的这些附件，严禁使用历史素材或其他会话素材；"
+            f"（{_reference_legend(kinds, labels)}；只使用本次上传的这些附件，严禁使用历史素材或其他会话素材；"
             "各附件的用途以用户提示中的 @ 指定和下面的描述为准）")
     elif any(k != "image" for k in kinds):
         # 不再默认「第一张图作起始画面」：实测会把模型拉回图片场景、忽略参考视频
         reference_instruction = (
             f"基于我本次上传的参考素材（{_describe_kinds(kinds)}）生成视频"
-            f"（{_reference_legend(kinds)}；只使用本次上传的这些附件，严禁使用历史素材；"
+            f"（{_reference_legend(kinds, labels)}；只使用本次上传的这些附件，严禁使用历史素材；"
             "各附件的用途以下面的描述为准）")
     elif has_ref and _REFERENCE_TOKEN.search(user_prompt):
         reference_instruction = (
-            f"基于我本次上传的 {len(refs)} 张参考图片生成视频（{_reference_legend(kinds)}；"
+            f"基于我本次上传的 {len(refs)} 张参考图片生成视频（{_reference_legend(kinds, labels)}；"
             "各图片的用途以下面的描述为准（按分镜安排出场时机，严禁强行把参考图当作第0秒第一帧；仅在完全未说明时以第一张作为起始参考）；"
             "严禁使用历史图片或其他图像）")
     elif len(refs) > 1:
@@ -1838,6 +1880,9 @@ def build_video_prompt(r: VideoRequest, kinds: list[str] | None = None) -> str:
             "基于我本次上传的参考图片附件作为第一帧参考图（严禁使用历史图片或任何其他图像，"
             "必须严格以我当前刚刚上传并附带在此处的这张图片为起始帧）")
 
+    if has_ref and "image" in kinds:
+        # 文字 brief 可以写动作/演唱/分镜，但不能把附件里的角色换成文字里另一个人。
+        reference_instruction = f"{reference_instruction}；{_VIDEO_IMAGE_AUTHORITY}"
     mode_note = video_mode_instruction(r.video_mode, kinds)
     if mode_note:
         reference_instruction = f"{reference_instruction}；{mode_note}"
@@ -2184,8 +2229,13 @@ def _task_view(task: dict | None) -> dict:
     return out
 
 
-def _request_attach_probe(endpoint: str, model: str, requested_mode: str | None, refs: list[str], kinds: list[str]) -> dict:
-    """Safe, inspectable request-side probe: counts/hashes/sizes only, never raw base64 or credentials."""
+def _request_attach_probe(endpoint: str, model: str, requested_mode: str | None, refs: list[str], kinds: list[str],
+                          labels: list | None = None) -> dict:
+    """Safe, inspectable request-side probe: counts/hashes/sizes only, never raw base64 or credentials.
+
+    `labels` are optional local display names (e.g. 灭霸.png) aligned with refs, so the probe shows WHAT was uploaded.
+    """
+    names = _clean_reference_labels(labels, len(kinds))
     inputs = []
     for index, (ref, kind) in enumerate(zip(refs, kinds)):
         mime = digest = ""
@@ -2200,7 +2250,7 @@ def _request_attach_probe(endpoint: str, model: str, requested_mode: str | None,
                 digest = hashlib.sha256(raw).hexdigest()[:16]
             except (binascii.Error, ValueError):
                 size = max(0, len(payload) * 3 // 4)
-        inputs.append({"index": index, "kind": kind, "mime": mime, "bytes": size, "sha256_16": digest})
+        inputs.append({"index": index, "kind": kind, "name": names[index], "mime": mime, "bytes": size, "sha256_16": digest})
     return {"schema": "muse.attach-probe.v1", "source": "muse2api", "endpoint": endpoint, "model": model,
             "requested_video_mode": requested_mode or "auto",
             "effective_video_mode": "reference" if is_video_omni_reference_mode(requested_mode) else (requested_mode or "auto"),
@@ -2905,14 +2955,15 @@ async def create_video(req: VideoRequest, _=Depends(auth)):
         raise HTTPException(400, detail="全能参考至少需要上传一个参考素材（参考图、参考视频、音频或文档）")
     ref_images = await asyncio.to_thread(
         _prepare_reference_images, raw_refs)
-    kinds = _reference_kinds(ref_images)
-    ref_images, kinds = video_reference_order(req.video_mode, ref_images, kinds)
+    raw_kinds = _reference_kinds(ref_images)
+    reference_labels = video_reference_labels(req.video_mode, req.reference_labels, raw_kinds)
+    ref_images, kinds = video_reference_order(req.video_mode, ref_images, raw_kinds)
 
-    prompt = build_video_prompt(req, kinds)
+    prompt = build_video_prompt(req, kinds, reference_labels)
     req_dur = req.duration if req.duration is not None else req.seconds
     timeout = req.timeout or default_video_timeout(req_dur, CFG.video_timeout)
     task = store.create_task("video", req.prompt)
-    video_probe = _request_attach_probe("POST /v1/videos", req.model, req.video_mode, ref_images, kinds)
+    video_probe = _request_attach_probe("POST /v1/videos", req.model, req.video_mode, ref_images, kinds, reference_labels)
     store.update_task(task["id"], api_prompt=prompt, queue_elapsed=0.0, attachment_probe=video_probe)
 
     store.update_task(task["id"], progress=2)

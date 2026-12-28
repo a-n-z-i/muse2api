@@ -1,0 +1,30 @@
+Muse2API Studio v3.0.4 package integrity 2026-12-28T06:14:06.323Z
+exe bytes=251267072 mtime=2026-12-28T06:13:11.623Z
+asar dist/index.html bytes=766 sha256_16=d83c3ce7162182e7 matches_dist=true
+asar dist/assets/index-BSxW3jqP.js bytes=1014593 sha256_16=105cee614d5213d7 matches_dist=true
+asar dist/assets/index-ZOj38C4B.css bytes=121968 sha256_16=7a4bc3793db1b6e0 matches_dist=true
+asar electron/main.cjs bytes=50210 sha256_16=7df166caddffafbb matches_source=true
+asar electron/preload.cjs bytes=3784 sha256_16=30405badf9732214 matches_source=true
+resources/backend/app.py bytes=233330 sha256_16=0e4fc96d958aa82b matches_source=true
+resources/backend/engine.py bytes=173339 sha256_16=6b6d3e51468b881a matches_source=true
+resources/backend/store.py bytes=37847 sha256_16=ab3723d72cfa6c92 matches_source=true
+resources/backend/config.py bytes=8976 sha256_16=d1bdfc4dfea7f5b7 matches_source=true
+resources/backend/version.json bytes=2679 sha256_16=a51e85caf1ce7ba0 matches_source=true
+backend marker def _clean_reference_labels=true
+backend marker 用户原文引用名=true
+backend marker _VIDEO_IMAGE_AUTHORITY=true
+backend marker 【参考图外观最高优先级】=true
+backend marker def video_reference_labels=true
+backend marker def build_video_prompt=true
+backend marker reference_labels: list | None=true
+backend marker def _request_attach_probe=true
+backend marker muse.attach-probe.v1=true
+bundle marker reference_labels=true
+bundle marker video-ref-priority=true
+bundle marker 外观规则：角色长相等外观以参考图附件为准=true
+bundle marker c-probe-name=true
+bundle marker 已接入「=true
+css marker .c-probe-name=true
+css marker .c-ref-priority=true
+css marker c-upload-probe-row=true
+INTEGRITY PASS

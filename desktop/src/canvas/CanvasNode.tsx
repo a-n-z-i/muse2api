@@ -875,7 +875,7 @@ export function UploadProbePanel({ probe, testid = 'upload-probe' }: { probe?: A
           <div className="c-upload-probe-label">请求体实收（后端解码校验）</div>
           {inputs.map((it) => (
             <div className="c-upload-probe-row" key={`in-${it.index}`} data-testid={`${testid}-request-${it.index}`}>
-              <span className="c-probe-seq">入站 #{it.index + 1}</span><span>{it.kind === 'image' ? '图' : it.kind === 'video' ? '影' : '素'}</span><span>{it.mime || it.kind}</span><span>{formatBytes(Number(it.bytes) || 0)}</span><code>#{it.sha256_16 || '—'}</code>
+              <span className="c-probe-seq">入站 #{it.index + 1}</span>{it.name ? <span className="c-probe-name" title={`本次实际上传的附件名：${it.name}`}>{it.name}</span> : null}<span>{it.kind === 'image' ? '图' : it.kind === 'video' ? '影' : '素'}</span><span>{it.mime || it.kind}</span><span>{formatBytes(Number(it.bytes) || 0)}</span><code>#{it.sha256_16 || '—'}</code>
             </div>
           ))}
         </div>
@@ -1065,7 +1065,7 @@ function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPi
   const mentionAssets = collectMentionAssets(nodes);
   const boundImageCount = inputs.image?.connected ? Math.max(1, inputs.image.values?.length || 1) : 0;
   const multiBoundNote = boundImageCount > 1
-    ? `已接入「${inputs.image?.sourceLabel || '图片素材'}」的 ${boundImageCount} 张参考图：将按 @Image1…@Image${boundImageCount} 全部一起送入本次生成，不会只取第一张。`
+    ? `已接入「${inputs.image?.sourceLabel || '图片素材'}」的 ${boundImageCount} 张参考图：将按 @Image1…@Image${boundImageCount} 全部一起送入本次生成，不会只取第一张；角色外观以参考图为准，冲突的文字描述不会覆盖参考图。`
     : `已接入「${inputs.image?.sourceLabel || '图片素材'}」的 1 张参考图，将随本次生成一起送入。`;
   const action: 'edit' | 'extend' = node.videoAction === 'extend' ? 'extend' : 'edit';
   const ratios = fromVideo ? VIDEO_V2V_RATIOS : fromImage ? VIDEO_IMAGE_RATIOS : VIDEO_RATIOS;
@@ -1110,7 +1110,7 @@ function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPi
       {fromOmni ? (
         <div className="c-ref-section c-omni-section" data-testid="video-omni-section">
           <OmniReferenceTray node={node} inputs={inputs} running={running} onUpdate={onUpdate} onAddOmniRefs={onAddOmniRefs} />
-          <div className="c-v2v-note c-omni-note" data-testid="video-omni-note">全能参考：可混合上传多张参考图 + 多段参考视频（含端口接入合计最多 10 个）。点击素材上的 @ImageN / @VideoN 标签可插入提示词，用它指定谁当主角/商品/场景、谁提供动作/运镜/节奏；模型按你的提示创作一支新视频，不强制续拍或改写原视频。时长与画幅由上方下拉选择，成片时长以实际上游返回为准。</div>
+          <div className="c-v2v-note c-omni-note" data-testid="video-omni-note">全能参考：可混合上传多张参考图 + 多段参考视频（含端口接入合计最多 10 个）。点击素材上的 @ImageN / @VideoN 标签可插入提示词，用它指定谁当主角/商品/场景、谁提供动作/运镜/节奏；模型按你的提示创作一支新视频，不强制续拍或改写原视频。时长与画幅由上方下拉选择，成片时长以实际上游返回为准。<b className="c-ref-priority" data-testid="video-ref-priority">外观规则：角色长相等外观以参考图附件为准；文字里若写了不同外貌或「原创角色」，不会覆盖参考图，想换新造型请先在图片素材节点换图。</b></div>
         </div>
       ) : fromVideo ? (
         <div className="c-segment c-video-action" role="group" aria-label="视频生视频方式">
@@ -1142,7 +1142,7 @@ function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPi
           <div className="c-ref-section c-video-image-ref" data-testid="video-image-ref-section">
             <div className="c-label-row"><FieldLabel>参考图（可选）</FieldLabel><span className="c-label-note">{inputs.image?.connected ? `来自 · ${inputs.image.sourceLabel || '上游图像'}` : node.draftImage?.dataUrl ? '本地上传' : '可接图片素材或本地上传'}</span></div>
             {boundImageCount > 1 ? <div className="c-ref-linked-note" data-testid="video-v2v-multi-note"><ImageIcon size={13} /><span>{multiBoundNote}</span></div> : <RefImageInput node={node} input={inputs.image} onUpdate={onUpdate} onPickFile={onPickFile} label="参考图" />}
-            <div className="c-v2v-note" data-testid="video-image-note">连了图片素材或在这里上传，会随本次请求一起送入：作为主体、人物、商品、场景或风格参考，与参考视频同时生效；不用也可以留空。</div>
+            <div className="c-v2v-note" data-testid="video-image-note">连了图片素材或在这里上传，会随本次请求一起送入：作为主体、人物、商品、场景或风格参考，与参考视频同时生效；参考图里的外观优先于文字描述。不用也可以留空。</div>
           </div>
         </>
       ) : fromImage ? (

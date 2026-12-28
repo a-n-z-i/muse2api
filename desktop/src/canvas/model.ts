@@ -59,7 +59,7 @@ export interface AttachmentProbe {
   effective_video_mode?: string;
   received?: number;
   kinds?: string[];
-  inputs?: Array<{ index: number; kind: string; mime?: string; bytes?: number; sha256_16?: string }>;
+  inputs?: Array<{ index: number; kind: string; name?: string; mime?: string; bytes?: number; sha256_16?: string }>;
   expected?: number | null;
   mounted?: number;
   status?: string;

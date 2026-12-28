@@ -1387,6 +1387,8 @@ export function CanvasPage() {
     let effectiveOmni = fromOmni;
     // Stable uploaded-asset ids aligned with refs[]/videos[]. Only used to turn readable @ mentions into canonical tokens.
     const imageIds: string[] = []; const videoIds: string[] = [];
+    // Ordered display names for the actual attachments (images first, then videos) sent to /v1/videos as reference_labels.
+    let referenceLabels: string[] = [];
     let mentionSource: PromptMention[] = []; let usedMentions: PromptMention[] = [];
     try {
       prompt = resolvePromptText(snapshot, what);
@@ -1508,6 +1510,12 @@ export function CanvasPage() {
           persistMentionRepair(snapshot, mentionSource, resolved.unresolved, visibleAfter);
         }
       }
+      // Keep human-readable attachment names (灭霸.png / 小浣熊.png / …) in the upstream legend and upload probe.
+      // Without them @Image1/@Image2 are anonymous numbers and the model can drift to the text-only appearance.
+      const nameById = new Map<string, string>();
+      for (const a of mentionRegistry) if (a.id && a.name) nameById.set(a.id, a.name);
+      const labelOf = (assetId: string) => (assetId && nameById.get(assetId)) || '';
+      referenceLabels = [...imageIds.map(labelOf), ...videoIds.map(labelOf)];
     } catch (e) { markInvalid(id, (e as Error).message); return false; }
     markRunning(id, started, fromVideo
       ? (action === 'extend' ? '正在提交视频续拍任务…' : '正在提交视频编辑任务…')
@@ -1518,6 +1526,7 @@ export function CanvasPage() {
       if (!fromVideo && snapshot.size && snapshot.size !== 'auto') body.size = snapshot.size;
       if (refs.length) body.images = refs;
       if (videos.length || fromVideo) body.videos = videos;
+      if (referenceLabels.some(Boolean)) body.reference_labels = referenceLabels;
       if (fromVideo) body.video_mode = action;
       if (effectiveOmni) body.video_mode = 'reference';
       const created = await api<any>('/v1/videos', { method: 'POST', body, timeoutMs: 60000 });

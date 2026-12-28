@@ -931,6 +931,7 @@
 .c-upload-probe-label { font-size: 8.5px; font-weight: 600; color: #8196b7; letter-spacing: .015em; }
 .c-upload-probe-row { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; padding: 4px 6px; border-radius: 6px; background: rgba(5, 10, 20, 0.5); border: 1px solid rgba(148, 163, 210, 0.09); color: #b8c7de; font-size: 9px; min-width: 0; user-select: text; }
 .c-upload-probe-row > span { white-space: nowrap; }
+.c-upload-probe-row .c-probe-name { flex: 0 1 auto; min-width: 0; max-width: 132px; overflow: hidden; text-overflow: ellipsis; color: #e2ecff; font-weight: 600; }
 .c-upload-probe-row code { font: 8.5px var(--font-mono); color: #7fa8ca; }
 .c-upload-probe-row em { flex: 1 1 auto; text-align: right; font-style: normal; font-weight: 600; color: #62ddb2; white-space: nowrap; }
 .c-probe-seq { font: 650 8.5px var(--font-mono); color: #8eb8ff; }
@@ -939,3 +940,4 @@
 .c-upload-probe-foot { color: #6d809f; font-size: 8.5px; line-height: 1.5; }
 .fui-DialogContent .c-upload-probe { margin-bottom: 12px; font-size: 11px; }
 .fui-DialogContent .c-upload-probe-row { font-size: 10px; }
+.c-ref-priority { display: block; margin-top: 5px; padding-top: 5px; border-top: 1px dashed rgba(143, 183, 255, 0.16); color: #ffd794; font-weight: 600; line-height: 1.55; }

@@ -1,4 +1,4 @@
-﻿# v3.0 · 多图参考、实测阶段进度与无损预览下载
+# v3.0 · 多图参考、实测阶段进度与无损预览下载
 
 > 日期：2026-12-27 · 适用：Muse2API 后端 + Muse2API Studio Flow Canvas。  
 > 方法：按用户指定 `/ai-reverse-skill` 做协议审计；`doctor.py` 结论 READY（FAIL=0，WARN=3）。目标是已有源码 + Muse 网页通道的 HTTP/浏览器输入协议，不是私有 TCP/壳题；未启动重型安装/未写技能包。运行期经验写外部 `$F:\SkillRuntime\ai-reverse-skill\data`。
@@ -127,3 +127,34 @@
 - **真实探针参考**：此前真实账号只上传不发送记录 [`asset-composer-probe-v3.0.2.txt`](evidence/asset-composer-probe-v3.0.2.txt) 显示 Muse 新会话计数0→3、3个移除按钮/3个独立预览；新结构化探针只在后台按实际挂载计数记录，不改变上传逻辑、不消耗额外额度。
 
 **v3.0.3 打包/真实 exe**：`npm run typecheck`/`npm run build` exit0；`npm run dist:dir` exit0；[`evidence/package-v3.0.3-integrity.txt`](evidence/package-v3.0.3-integrity.txt) **INTEGRITY PASS**：exe mtime 2026-12-28 13:10:27；asar `index-Dq9m_nrV.js` 1,013,909 B `ab9a5808b2152f53`、`index-CkkckbEq.css` 121,685 B `57334f8e132cdb04`、index.html 766 B `1367ce514394628d` 与 dist一致；包内含 `attachment_probe`、`上传探针`、`video-upload-probe`、`.c-upload-probe`、后端 `_request_attach_probe`/`muse.attach-probe.v1`/`on_probe`。[`packaged-smoke-v16.txt`](evidence/packaged-smoke-v16.txt) exit0、renderer errors none，旧功能冒烟续过。E2E v18（[`evidence/canvas-e2e-v18.txt`](evidence/canvas-e2e-v18.txt)）exit0、35 PASS、25 张截图（新增 canvas-27 探针实拍）、renderer errors none。
+
+
+## v3.0.4 定位：3/3 张确实送进 Muse，人物不像参考图是「文字 brief 与附件外观冲突」
+
+> 对应真实任务 `task_d420baed0c1e456e9416`（2026-12-28 13:16:44 提交，13:24:20 完成，30 秒成片 `45bc977051f941cd946c998042f9b9c0.mp4`）。
+
+### 证据链（不是猜测）
+
+1. **发送链路正常**：任务 `attachment_probe` 记录 `received=3`、`expected=3`、`mounted=3`、`complete=true`、`sent=true`、`status="sent"`；逐张事件 `1/1 → 2/2 → 3/3`。请求侧哈希前 16 位依次 `675a1a0d6a5432c9`（`灭霸.png`，3,598,702 B PNG）、`8226f729fcd4579e`（`小浣熊.png`，1,399,819 B PNG）、`f42736e7f0d794f2`（`Gemini_Generated_Image_a97a2d6947fa7283.jpeg`，697,339 B JPEG）。
+2. **用户实际选的图就是这三张**：从 Electron 本地存储日志还原的当时画布自动保存 `muse2api_canvas_v1` 中，图片素材节点 `assets[]` 的名字、字节数、SHA-256 前 16 位与探针 `inputs[]` 三项一一对应。三张原图分别是：灭霸角色卡（白袍多视角、纯白底）、粉色小浣熊/水獭角色卡（黑皮背心黑皮裤、纯白底）、夜晚梅江桥实景（白色拱桥、球形路灯、红黄防撞柱、蓝色路面标线）。它们是 12-27 用户用图像任务生成的「原创角色」参考图（`task_7fa20097367849069e61`→`8b111af6….png`、`task_eb9944f11aa9475fb1d2`→`fd19324c….jpg`）。
+3. **文字 brief 写的却是另一套角色**：`data/tasks.json` 的 `prompt`/`api_prompt` 明确写「第一主角@Image1 阿川，**原创**成年男性角色，身高两米，**黑色短发略带银丝**，穿**象牙白色现代东方长风衣**…刺绣『梅州欢迎您』」「第二主角@Image2 阿栗，**原创拟人化水獭角色**，**栗棕色**毛发、**深蓝色牛仔背心**…」「@Image3 作为唯一环境参考图，保持梅江桥…」。文字里的外貌、物种、服装与 @Image1/@Image2 附件画面完全不同。
+4. **成片正好印证**：用随包 ffmpeg 抽帧（`E:\TMP\vid45_frames\sheet.jpg`、`E:\TMP\vid2e_frames\sheet.jpg`，两次真实 30 秒任务同样结果）可见成片里是**黑短发中年男性**穿象牙白刺绣长风衣、**棕色水獭**穿深蓝牛仔背心；背景严格还原了 @Image3 实拍梅江桥的白拱、球形路灯、红黄柱与蓝色路面标线。即模型对「与文字一致的 @Image3」照搬，对「与文字冲突的 @Image1/@Image2」按文字另画了新人。
+5. **包装层丢失了可读文件名**：画布把 `@灭霸.png/@小浣熊.png/@Gemini_….jpeg` 在提交前转成匿名的 `@Image1/@Image2/@Image3`，后端附件对照只写「第 1 个附件（图片）」；提示词包装只写「各附件的用途以用户提示中的 @ 指定和下面的描述为准」，没有规定文字外观与参考图冲突时谁优先。模型于是把「原创角色+详细外貌文字」当成外观依据，把参考图只当成泛泛素材。
+
+**结论**：不是漏传、不是只上传一张、不是顺序错位；上传链路 3/3 已证实。根因是 **用户提示词与参考图互相矛盾，且应用没有「参考图外观优先」的硬规则、还丢了附件原名**。用户要的是参考图角色，就必须让参考图压过文字。
+
+### v3.0.4 修复
+
+- **参考图外观最高优先级（后端）**：所有带图片附件的视频请求（含全能参考、自动升级的图生视频、视频编辑/续拍附加参考图）在用户 brief 之前追加 `【参考图外观最高优先级】`：@ImageN 被指定为人物/角色/主体/服装/场景时，画面是外观与身份唯一依据，直接沿用附件实际画出的脸型五官、年龄感、肤色/毛发色、发型、物种、体型、服装款式配色、配饰、刺绣文字图案、场景结构；文字中不同的外貌/身份/服装/体型，以及「原创角色/重新设计/全新形象」等冲突描述一律忽略，角色名字只当称呼，文字仅安排动作、表演、表情、镜头、时长、光线、氛围；不得照文字另造新人或替换角色；只有用户明确点名要改 @ImageN 某一处特征时才改该处，其余与参考图一致。纯视频/纯文字请求不加此条。
+- **附件原名不再丢**：`VideoRequest.reference_labels` 可选数组（外部 OpenAI 兼容客户端可省略），桌面画布在 `runVideo` 按实际上传顺序（图片组 `imageIds` 在前、视频组 `videoIds` 在后）从已上传资产注册表取原始文件名随请求提交；后端 `_clean_reference_labels` 去控制符/去前导 `@`/截 80 字，`_reference_legend` 输出 `[图1] / @Image1（用户原文引用名：灭霸.png） 是第 1 个附件（图片）`；编辑/续拍时 `video_reference_labels` 跟随 `video_reference_order` 同步重排（视频排第 1，图片别名随实际附件位置移动）。无标签调用方图例与 v3.0.3 完全一致。
+- **探针显示真实附件名**：`_request_attach_probe` 的 `inputs[]` 每项新增 `name`，视频节点与任务中心「上传探针 · 请求体实收」逐条显示 `入站 #1 灭霸.png`，下次一眼就能看出实际送的是哪张图；不存 base64/密钥。
+- **画布提示同步**：全能参考说明与多图接入 note 新增「外观规则：角色长相等外观以参考图附件为准；文字里若写了不同外貌或「原创角色」，不会覆盖参考图，想换新造型请先在图片素材节点换图。」`data-testid="video-ref-priority"`；探针附件名 `.c-probe-name` 自适应省略不溢出。
+- **边界**：这是提示词/协议层的硬规则强化与可观测性修复，不改变也不伪造上游 Muse 视频模型的生成结果；上游对「参考图优先」的服从度需用下一次真实任务抽帧核验。若想要「黑短发阿川 + 棕色水獭阿栗」，需在图片素材节点上传对应新角色图替换 `灭霸.png/小浣熊.png`；若想保留 `灭霸.png/小浣熊.png` 长相，请删除 brief 里「原创/黑色短发/棕色水獭」等冲突外观描写后重跑。
+
+### v3.0.4 验证与交付
+
+- **离线回归**：新增 [`tests/test_video_reference_authority.py`](../../tests/test_video_reference_authority.py) exit 0：全能参考 3 图带 `reference_labels` 时 legend 按附件顺序含三个原名、外观优先条款位于用户 brief 之前、任务/探针 `inputs[].name` 正确且无 base64；edit 视频+2 图时视频排第 1 且别名重排对齐；无 labels 调用方 legend 与旧版逐字一致；标签清洗（换行/制表/前导@/超长/非字符串/非列表）不抛错；纯视频请求不加图片外观条款。既有 `test_video_omni_references.py`、`test_attachment_probe.py`、`test_video_mixed_references.py`、`test_reference_limits.py`、`test_reference_media.py`、`test_image_multi_reference.py` 全部 exit 0；`py_compile app.py engine.py store.py` exit 0。
+- **前端**：`npm run typecheck` exit 0；`npm run build` exit 0（`dist/assets/index-BSxW3jqP.js` 1,014,593 B、`index-ZOj38C4B.css` 121,968 B）。真实 Electron E2E v19 [`evidence/canvas-e2e-v19.txt`](evidence/canvas-e2e-v19.txt) exit 0、`renderer errors: none`、`CANVAS E2E PASS`（35 PASS 全续过；旧 v18 同项全通过）。截图更新见 `docs/design/screenshots/canvas-27-video-upload-probe-1440.png` 等。
+- **打包**：[`evidence/package-v3.0.4-integrity.txt`](evidence/package-v3.0.4-integrity.txt) **INTEGRITY PASS**：exe 251,267,072 B mtime 2026-12-28 14:13:11；asar 内 `index-BSxW3jqP.js` sha256_16 `105cee614d5213d7`、`index-ZOj38C4B.css` `7a4bc3793db1b6e0` 与 dist 逐字节一致；包内 `resources/backend/app.py` 与源码一致（含 `_clean_reference_labels`、`_VIDEO_IMAGE_AUTHORITY`、`video_reference_labels`、`用户原文引用名`）。
+- **打包版真实 exe 冒烟**：[`evidence/packaged-smoke-v17.txt`](evidence/packaged-smoke-v17.txt) exit 0、`packaged renderer errors: none`：打包版自托管后端 `/healthz` ok、六账号/媒体/画布/全能参考/@选择器/安全 IPC 全部续过，退出后后端回收成功。
+- **真实付费验证**：本轮未自动提交新的真实生成任务；下次用更新后的应用重跑同一工作流，先看探针「入站 #1 灭霸.png / #2 小浣熊.png / #3 Gemini_….jpeg」，成片人物应沿用灭霸/粉红小浣熊角色卡外观；若上游仍不服从，请保留任务 ID，以便继续升级约束（例如将参考图作为首帧/图生视频或更换模式）。
