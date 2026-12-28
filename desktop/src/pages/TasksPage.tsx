@@ -10,6 +10,7 @@ import { formatFullTime, formatBytes, normalizeTaskStatus, TASK_STATUS_LABEL, ta
 import { ConfirmDialog, EmptyState, PageHeader, PageLoader } from '../components/ui';
 import { ToneBadge, type Tone } from '../components/ToneBadge';
 import { useNotify } from '../components/ToastProvider';
+import { UploadProbePanel } from '../canvas/CanvasNode';
 
 const STATUS_FILTERS = [
   { value: 'all', label: '全部状态' }, { value: 'succeeded', label: '已完成' }, { value: 'processing', label: '生成中' },
@@ -204,6 +205,7 @@ export function TasksPage({ onNavigate }: { onNavigate?: (p: PageKey) => void })
                     <span>{detail.stage_label || '正在同步任务阶段…'} · {Number(detail.progress) || 0}% · 已用时 {Math.round(Number(detail.elapsed_live) || Number(taskDuration(detail)) || 0)} 秒</span>
                   </div>
                 ) : null}
+                <UploadProbePanel probe={detail.attachment_probe} testid="task-upload-probe" />
                 <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginBottom: 6 }}>提示词</div>
                 <div style={{ padding: '11px 13px', borderRadius: 10, background: 'rgba(148,163,210,.05)', border: '1px solid var(--border-subtle)', fontSize: 13, lineHeight: 1.7, color: 'var(--text-primary)', whiteSpace: 'pre-wrap', userSelect: 'text' }}>{detail.prompt || '（无提示词）'}</div>
                 <div className="detail-grid">

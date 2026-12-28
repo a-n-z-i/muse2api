@@ -11,7 +11,7 @@ import {
   CHAT_MODELS, DEFAULT_IMAGE_RESOLUTION, IMAGE_BATCH_COUNTS, IMAGE_EDIT_SIZES, IMAGE_MODELS, IMAGE_RESOLUTIONS, IMAGE_SIZES, NODE_HEADER_H, NODE_META, NODE_WIDTH, PORTS, PORT_TYPE_LABEL, VIDEO_DURATIONS,
   fitImageResolution, imageCopyIntent, imageTargetSummary,
   OMNI_MAX_REFS, VIDEO_IMAGE_RATIOS, VIDEO_MODELS, VIDEO_RATIOS, VIDEO_V2V_RATIOS, durationLabel, ratioLabel, type CanvasNode, type CanvasNodeType, type ChatMessage,
-  type ImageNode, type PromptNode, type AssetNode, type VideoAssetNode, type ChatNode, type VideoNode, type RefAsset, type RunStatus, type PromptMention,
+  type ImageNode, type PromptNode, type AssetNode, type VideoAssetNode, type ChatNode, type VideoNode, type RefAsset, type RunStatus, type PromptMention, type AttachmentProbe,
 } from './model';
 import { collectMentionAssets, filterMentionAssets, findMentionTrigger, makeMentionLabel, type MentionAsset } from './mentions';
 
@@ -842,6 +842,64 @@ function ChatBody({ node, nodes, inputs, onUpdate, onRun }: { node: ChatNode; no
   );
 }
 
+/* ------------------------------ v3.0.3 upload probe (request → upstream composer) ------------------------------ */
+
+export function UploadProbePanel({ probe, testid = 'upload-probe' }: { probe?: AttachmentProbe; testid?: string }) {
+  if (!probe || !probe.schema) return null;
+  const inputs = Array.isArray(probe.inputs) ? probe.inputs : [];
+  const files = Array.isArray(probe.files) ? probe.files : [];
+  const events = Array.isArray(probe.events) ? probe.events : [];
+  const received = Number(probe.received ?? inputs.length) || 0;
+  const expected = Number(probe.expected ?? 0) || 0;
+  const mounted = Number(probe.mounted ?? 0) || 0;
+  if (!received && !expected && !files.length) return null;
+  const status = String(probe.status || 'queued');
+  const failed = ['failed', 'rejected', 'timeout'].includes(status);
+  const ok = Boolean(probe.sent || probe.complete) && !failed;
+  const target = expected || received;
+  const tone = failed ? 'is-error' : ok ? 'is-ok' : 'is-live';
+  const verdict = failed ? `上传异常：${probe.error || status}`
+    : probe.sent ? `✅ 上游输入框确认挂载 ${mounted}/${target} 个，提示词已发送`
+      : probe.complete ? `✅ 上游输入框确认挂载 ${mounted}/${target} 个，等待发送提示词`
+        : mounted >= target && target > 0 ? `已确认 ${mounted}/${target}，等待最终校验`
+          : mounted > 0 ? `已挂载 ${mounted}/${target}，仍在逐个上传…`
+            : `请求已受理：${received} 个参考素材，等待浏览器上传确认…`;
+  const kindLabel = (kind?: string) => kind === 'image' ? '图片' : kind === 'video' ? '视频' : kind === 'audio' ? '音频' : kind === 'document' ? '文档' : '素材';
+  return (
+    <div className={`c-upload-probe ${tone}`} data-testid={testid} data-status={status} data-received={received} data-expected={expected} data-mounted={mounted} data-complete={probe.complete ? 'true' : 'false'} data-sent={probe.sent ? 'true' : 'false'}>
+      <div className="c-upload-probe-head"><span><strong>上传探针</strong> · {probe.effective_video_mode || probe.requested_video_mode || 'auto'}</span><b>{ok ? '证据已确认' : failed ? '异常' : '采样中…'}</b></div>
+      <div className="c-upload-probe-verdict" data-testid={`${testid}-verdict`}>{verdict}</div>
+      <div className="c-upload-probe-counts" data-testid={`${testid}-counts`}><span>请求到达后端 <b>{received}</b></span><span>期望引擎挂载 <b>{expected || '…'}</b></span><span>上游已确认 <b>{mounted}</b></span></div>
+      {inputs.length ? (
+        <div className="c-upload-probe-section">
+          <div className="c-upload-probe-label">请求体实收（后端解码校验）</div>
+          {inputs.map((it) => (
+            <div className="c-upload-probe-row" key={`in-${it.index}`} data-testid={`${testid}-request-${it.index}`}>
+              <span className="c-probe-seq">入站 #{it.index + 1}</span><span>{it.kind === 'image' ? '图' : it.kind === 'video' ? '影' : '素'}</span><span>{it.mime || it.kind}</span><span>{formatBytes(Number(it.bytes) || 0)}</span><code>#{it.sha256_16 || '—'}</code>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {files.length ? (
+        <div className="c-upload-probe-section">
+          <div className="c-upload-probe-label">实际上传到 Muse 输入框（逐个挂载后实测）</div>
+          {files.map((f, i) => {
+            const ev = events[i] || events.find((e) => e.after_file === f.index);
+            return (
+              <div className="c-upload-probe-row" key={`up-${f.index}`} data-testid={`${testid}-uploaded-${f.index}`}>
+                <span className="c-probe-seq">上传 #{i + 1}</span><span>{kindLabel(f.mime?.startsWith('image/') ? 'image' : f.mime?.startsWith('video/') ? 'video' : undefined)}</span><span>{f.mime}</span><span>{formatBytes(Number(f.bytes) || 0)}</span><code>#{f.sha256_16}</code>
+                <em>{ev ? `上传后实测 ${ev.confirmed_mounted}/${ev.needed}` : '等待实测确认'}</em>
+              </div>
+            );
+          })}
+        </div>
+      ) : <div className="c-upload-probe-wait">浏览器尚未开始挂载；真正上传后这里会逐张显示“上传后实测 N/期望”。</div>}
+      {probe.error ? <div className="c-upload-probe-error">{probe.error}</div> : null}
+      <div className="c-upload-probe-foot">探针只记录数量、MIME、字节数、哈希前16位与挂载事件，不保存图片内容/密钥。</div>
+    </div>
+  );
+}
+
 /* ------------------------------ live progress + original-result download ------------------------------ */
 
 function RunProgress({ run, now, testid }: { run: CanvasNode['run']; now: number; testid: string }) {
@@ -1102,6 +1160,7 @@ function VideoBody({ node, nodes, inputs, now, onUpdate, onRun, onPickFile, onPi
       ) : node.run.status === 'error' ? null : (
         <div className="c-result-wait" data-testid="video-empty"><span className="c-result-wait-icon"><Clapperboard size={22} /></span><span className="c-result-wait-title">{fromOmni ? '准备全能参考创作' : fromVideo ? `准备${action === 'extend' ? '续拍' : '编辑'}参考视频` : '准备生成第一段视频'}</span><span className="c-result-wait-desc">{fromOmni ? '用「添加参考图/参考视频」一次选多张、多段，或把图片素材/视频素材接到上方端口；在提示词里用 @Image1、@Video1 指定用途后运行。' : fromVideo ? `连接上游生成的视频或上传参考视频，写下${action === 'extend' ? '续拍' : '修改'}要求后运行；成品可继续接到下一个视频节点。` : fromImage ? '连接上游生成的图片或上传首帧，写下运动描述后运行。' : '写下镜头与动作描述后点击下方按钮，成品会自动保存到媒体库。'}</span></div>
       )}
+      <UploadProbePanel probe={node.run.attachProbe} testid="video-upload-probe" />
     </>
   );
 }

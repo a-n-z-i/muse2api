@@ -1534,11 +1534,12 @@ export function CanvasPage() {
         const wait = Math.max(0, Math.floor((Date.now() - started) / 1000));
         const progress = Math.max(0, Math.min(99, Number(current.progress) || 0));
         const label = String(current.stage_label || '').trim() || `任务 ${taskId.slice(0, 12)} · ${current.status || '处理中'}`;
-        const phaseKey = `${progress}|${label}|${current.stage || ''}|${current.account || ''}`;
+        const attachProbe = current.attachment_probe || created.attachment_probe;
+        const phaseKey = `${progress}|${label}|${current.stage || ''}|${current.account || ''}|${attachProbe?.status || ''}|${attachProbe?.mounted ?? ''}|${attachProbe?.events?.length || 0}`;
         if (phaseKey !== lastPhaseKey) {
           lastPhaseKey = phaseKey;
           commitNodes((prev) => prev.map((n) => (n.id === id && n.run.status === 'running' && n.run.startedAt === started
-            ? { ...n, run: { ...n.run, progress, stageCode: String(current.stage || 'processing'), stageLabel: label, statusText: label, taskId } } : n)));
+            ? { ...n, run: { ...n.run, progress, stageCode: String(current.stage || 'processing'), stageLabel: label, statusText: label, taskId, attachProbe: attachProbe || n.run.attachProbe } } : n)));
         }
         // Poll immediately first, then adapt: 250ms while fresh, still sub-second/minimal local traffic for long renders.
         const delay = wait < 3 ? 250 : wait < 15 ? 500 : wait < 45 ? 850 : 1250;
@@ -1553,7 +1554,8 @@ export function CanvasPage() {
       const elapsed = Math.max(1, Math.round((Date.now() - started) / 1000));
       const doneLabel = fromVideo ? (action === 'extend' ? '视频续拍完成' : '视频编辑完成') : effectiveOmni ? '全能参考生成完成' : fromImage ? '图生视频完成' : '视频生成完成';
       const result: NonNullable<VideoNode['result']> = { url, filename: typeof current?.result?.filename === 'string' ? current.result.filename : undefined, bytes, taskId, elapsed, note: prompt, sourceMode: effectiveOmni ? 'omni' : mode, ...(fromVideo ? { videoAction: action } : {}) };
-      commitNodes((prev) => prev.map((n) => (n.id === id ? { ...n, result, run: { status: 'success', startedAt: started, elapsed, taskId, statusText: doneLabel, progress: 100 } } : n)));
+      const finalProbe = current.attachment_probe || created.attachment_probe;
+      commitNodes((prev) => prev.map((n) => (n.id === id ? { ...n, result, run: { status: 'success', startedAt: started, elapsed, taskId, statusText: doneLabel, progress: 100, attachProbe: finalProbe || n.run.attachProbe } } : n)));
       qc.invalidateQueries({ queryKey: ['media'] }); qc.invalidateQueries({ queryKey: ['tasks'] }); qc.invalidateQueries({ queryKey: ['status'] });
       return true;
     } catch (e) {

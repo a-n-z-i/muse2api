@@ -2024,7 +2024,8 @@ def _run_generation(prompt: str, kind: str, timeout: int,
                     account_id: str | None = None, on_progress=None,
                     reference_image: str | None = None,
                     reference_images: list[str] | None = None,
-                    on_acquired=None, on_account=None, on_queue=None, on_error=None) -> tuple[dict, str | None]:
+                    on_acquired=None, on_account=None, on_queue=None, on_error=None,
+                    on_probe=None) -> tuple[dict, str | None]:
     if not any(a.get("enabled", True) and a.get("cookies") for a in store.accounts):
         raise MuseGenerationError("没有可用的生成账号，请检查账号池")
     queue_timeout = QUEUE_POLICY.settings()["queue_timeout"]
@@ -2039,13 +2040,13 @@ def _run_generation(prompt: str, kind: str, timeout: int,
         # Both slots now belong to the two parallel attempts, which release them.
         return _run_generation_hedged(prompt, kind, timeout, on_progress, reference_image,
                                       reference_images, on_acquired, on_account, on_queue,
-                                      on_error, queued, queue_timeout)
+                                      on_error, queued, queue_timeout, on_probe)
     try:
         return _run_generation_locked(prompt, kind, timeout, account_id,
                                       on_progress, reference_image, reference_images,
                                       on_acquired=on_acquired, on_account=on_account,
                                       on_queue=on_queue, on_error=on_error,
-                                      queued=queued, queue_timeout=queue_timeout)
+                                      queued=queued, queue_timeout=queue_timeout, on_probe=on_probe)
     finally:
         GEN_LOCK.release()
 
@@ -2072,7 +2073,7 @@ def _hedge_error(errors: list[BaseException]) -> BaseException:
 
 
 def _run_generation_hedged(prompt, kind, timeout, on_progress, reference_image, reference_images,
-                           on_acquired, on_account, on_queue, on_error, queued, queue_timeout):
+                           on_acquired, on_account, on_queue, on_error, queued, queue_timeout, on_probe=None):
     """Run one video on two accounts at once; the first delivered video wins.
 
     The caller already holds two GEN_LOCK slots; each branch releases one.
@@ -2105,7 +2106,7 @@ def _run_generation_hedged(prompt, kind, timeout, on_progress, reference_image, 
                 on_queue=on_queue if index == 0 else None,
                 on_error=on_error, queued=queued if index == 0 else 0.0,
                 queue_timeout=queue_timeout if index == 0 else VIDEO_HEDGE_LEASE_TIMEOUT,
-                stop_event=stops[index])
+                stop_event=stops[index], on_probe=on_probe)
             results.put((index, True, res))
         except BaseException as exc:  # noqa: BLE001 - reported to the waiting caller
             results.put((index, False, exc))
@@ -2183,13 +2184,38 @@ def _task_view(task: dict | None) -> dict:
     return out
 
 
+def _request_attach_probe(endpoint: str, model: str, requested_mode: str | None, refs: list[str], kinds: list[str]) -> dict:
+    """Safe, inspectable request-side probe: counts/hashes/sizes only, never raw base64 or credentials."""
+    inputs = []
+    for index, (ref, kind) in enumerate(zip(refs, kinds)):
+        mime = digest = ""
+        size = 0
+        text = str(ref)
+        if text.startswith("data:") and ";base64," in text:
+            head, payload = text.split(";base64,", 1)
+            mime = head[5:]
+            try:
+                raw = base64.b64decode(payload, validate=True)
+                size = len(raw)
+                digest = hashlib.sha256(raw).hexdigest()[:16]
+            except (binascii.Error, ValueError):
+                size = max(0, len(payload) * 3 // 4)
+        inputs.append({"index": index, "kind": kind, "mime": mime, "bytes": size, "sha256_16": digest})
+    return {"schema": "muse.attach-probe.v1", "source": "muse2api", "endpoint": endpoint, "model": model,
+            "requested_video_mode": requested_mode or "auto",
+            "effective_video_mode": "reference" if is_video_omni_reference_mode(requested_mode) else (requested_mode or "auto"),
+            "received": len(refs), "kinds": list(kinds), "inputs": inputs,
+            "expected": None, "mounted": 0, "status": "queued", "complete": False, "sent": False,
+            "files": [], "events": []}
+
+
 def _run_generation_locked(prompt: str, kind: str, timeout: int,
                     account_id: str | None = None, on_progress=None,
                     reference_image: str | None = None,
                     reference_images: list[str] | None = None,
                     deadline=None, on_acquired=None, on_account=None,
                     on_queue=None, on_error=None, queued=0.0, queue_timeout=None,
-                    stop_event: threading.Event | None = None) -> tuple[dict, str | None]:
+                    stop_event: threading.Event | None = None, on_probe=None) -> tuple[dict, str | None]:
     def cancelled() -> bool:
         return stop_event is not None and stop_event.is_set()
 
@@ -2305,6 +2331,8 @@ def _run_generation_locked(prompt: str, kind: str, timeout: int,
                     engine_kwargs["reference_images"] = refs
                 if stop_event is not None:
                     engine_kwargs["stop_event"] = stop_event
+                if on_probe is not None:
+                    engine_kwargs["on_probe"] = on_probe
                 res = engine.generate(cur_acc["cookies"], prompt, expect=kind,
                                       timeout=remaining, expires=cur_acc.get("cookies_exp"),
                                       account_id=cur_acc["id"], on_progress=on_progress,
@@ -2884,7 +2912,8 @@ async def create_video(req: VideoRequest, _=Depends(auth)):
     req_dur = req.duration if req.duration is not None else req.seconds
     timeout = req.timeout or default_video_timeout(req_dur, CFG.video_timeout)
     task = store.create_task("video", req.prompt)
-    store.update_task(task["id"], api_prompt=prompt, queue_elapsed=0.0)
+    video_probe = _request_attach_probe("POST /v1/videos", req.model, req.video_mode, ref_images, kinds)
+    store.update_task(task["id"], api_prompt=prompt, queue_elapsed=0.0, attachment_probe=video_probe)
 
     store.update_task(task["id"], progress=2)
 
@@ -2896,9 +2925,11 @@ async def create_video(req: VideoRequest, _=Depends(auth)):
         try:
             def prog_cb(p):
                 store.update_task(task["id"], progress=p)
+            def probe_cb(p):
+                store.update_task(task["id"], attachment_probe={**video_probe, **p})
             res, acc_id = _run_generation(prompt, "video", timeout, on_progress=prog_cb,
                                           reference_images=ref_images, on_acquired=_on_acquired, on_account=timing.account,
-                on_queue=timing.queued, on_error=timing.error)
+                on_queue=timing.queued, on_error=timing.error, on_probe=probe_cb)
             store.update_task(task["id"], progress=92)
             vurl = media_url(res["filename"])
             store.update_task(task["id"], status="completed", progress=100, account=acc_id,
@@ -2909,13 +2940,20 @@ async def create_video(req: VideoRequest, _=Depends(auth)):
                                       "filename": res["filename"],
                                       "bytes": res["size"], "kind": res["kind"]})
         except Exception as exc:  # noqa: BLE001
+            try:
+                latest_probe = dict((store.get_task(task["id"]) or {}).get("attachment_probe") or video_probe)
+                if latest_probe.get("status") in ("queued", "preparing", "uploading"):
+                    latest_probe.update(status="failed", error=str(exc)[:240])
+                store.update_task(task["id"], attachment_probe=latest_probe)
+            except Exception:  # noqa: BLE001
+                pass
             store.update_task(task["id"], status="failed",
                               **timing.finish(), error=str(exc))
 
     threading.Thread(target=worker, daemon=True).start()
     return {"id": task["id"], "task_id": task["id"], "object": "video.task", "status": "queued",
             "progress": 2, "created_at": task["created_at"],
-            "stage": "queued", "stage_label": "已入队，等待可用账号"}
+            "stage": "queued", "stage_label": "已入队，等待可用账号", "attachment_probe": video_probe}
 
 
 @app.get("/v1/videos/{task_id}")

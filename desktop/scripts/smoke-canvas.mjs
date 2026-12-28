@@ -9,6 +9,7 @@
  */
 import http from 'node:http';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +38,7 @@ function assert(cond, msg) { if (!cond) throw new Error('ASSERT: ' + msg); }
 
 const captured = { chat: [], imageTasks: [], imageEdits: [], videos: [], mediaReads: [] };
 const mockPolls = new Map();
+const mockVideoProbes = new Map();
 const stats = { total: 0, enabled: 0, disabled: 0, healthy: 0, error: 0, expiring: 0, expired: 0 };
 function json(res, status, obj) {
   const body = Buffer.from(JSON.stringify(obj));
@@ -157,13 +159,37 @@ const mock = http.createServer(async (req, res) => {
   if (p === '/v1/videos' && req.method === 'POST') {
     captured.videos.push(body);
     const id = `vid_mock_${captured.videos.length}`;
-    return json(res, 200, { id, task_id: id, status: 'queued', progress: 2, stage_label: '已入队，等待可用账号' });
+    let probe;
+    const probeMedia = [...(Array.isArray(body.images) ? body.images : []).map((ref) => ({ ref, kind: 'image' })), ...(Array.isArray(body.videos) ? body.videos : []).map((ref) => ({ ref, kind: 'video' }))];
+    if (probeMedia.length >= 2) {
+      const inputs = probeMedia.map(({ ref, kind }, index) => {
+        const mm = /^data:([^;]+);base64,(.*)$/s.exec(String(ref || ''));
+        const raw = Buffer.from(mm ? mm[2] : '', 'base64');
+        return { index, kind, mime: mm ? mm[1] : (kind === 'video' ? 'video/mp4' : 'image/png'), bytes: raw.length, sha256_16: crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16) };
+      });
+      probe = { schema: 'muse.attach-probe.v1', source: 'mocked-backend', endpoint: 'POST /v1/videos', model: body.model, requested_video_mode: body.video_mode || 'auto', effective_video_mode: body.video_mode || 'auto', received: inputs.length, kinds: inputs.map((x) => x.kind), inputs, expected: null, mounted: 0, status: 'queued', complete: false, sent: false, files: [], events: [] };
+      mockVideoProbes.set(id, { base: probe, inputs });
+    }
+    return json(res, 200, { id, task_id: id, status: 'queued', progress: 2, stage_label: '已入队，等待可用账号', ...(probe ? { attachment_probe: probe } : {}) });
   }
   m = /^\/v1\/videos\/(vid_mock_\d+)$/.exec(p);
   if (m && req.method === 'GET') {
     const videoReq = captured.videos[Number(m[1].split('_').pop()) - 1] || {};
     // 视频生视频 keeps both backend modes: edit renders an edited clip, extend renders a longer continuation clip.
     const resultUrl = videoReq.video_mode === 'extend' ? '/v1/media/mock-video-extended.mp4' : videoReq.video_mode === 'edit' ? '/v1/media/mock-video-edited.mp4' : '/v1/media/mock-video.mp4';
+    const probeEntry = mockVideoProbes.get(m[1]);
+    if (probeEntry) {
+      const poll = (mockPolls.get(m[1]) || 0) + 1; mockPolls.set(m[1], poll);
+      const n = probeEntry.inputs.length;
+      const files = probeEntry.inputs.map((x) => ({ index: x.index + 1, mime: x.mime, bytes: x.bytes, sha256_16: x.sha256_16 }));
+      const mounted = Math.min(n, poll);
+      const events = Array.from({ length: mounted }, (_, i) => ({ after_file: i + 1, confirmed_mounted: i + 1, needed: i + 1, elapsed_s: Number(((i + 1) * 0.35).toFixed(2)) }));
+      const sent = poll >= n + 1; const complete = poll >= n;
+      const attachment_probe = { ...probeEntry.base, expected: n, mounted: complete ? n : mounted, status: sent ? 'sent' : complete ? 'mounted' : 'uploading', complete, sent, elapsed_s: Number((poll * 0.3).toFixed(2)), files: complete ? files : files.slice(0, mounted), events };
+      if (!sent) return json(res, 200, { id: m[1], status: 'processing', progress: complete ? 18 : 15, stage: complete ? 'prompt_sent' : 'preparing', stage_label: complete ? '提示词已发送，等待模型受理' : '正在逐个上传参考素材到浏览器输入框', attachment_probe });
+      if (poll === n + 1) return json(res, 200, { id: m[1], status: 'processing', progress: 40, stage: 'generating', stage_label: '模型正在生成内容', attachment_probe });
+      return json(res, 200, { id: m[1], status: 'succeeded', progress: 100, result: { url: resultUrl, bytes: fs.statSync(demoReel).size, filename: 'mock-video.mp4' }, attachment_probe });
+    }
     if (String(videoReq.prompt || '').includes('__SLOW_VIDEO__')) {
       const poll = (mockPolls.get(m[1]) || 0) + 1; mockPolls.set(m[1], poll);
       const phases = [[2, 'queued', '已入队，等待可用账号'], [15, 'preparing', '已分配账号，正在准备生成环境'], [18, 'prompt_sent', '提示词已发送，等待模型受理'], [40, 'generating', '模型正在生成内容'], [66, 'extracting', '正在读取原始视频结果'], [90, 'finalizing', '正在保存成片与生成预览']];
@@ -1238,6 +1264,12 @@ async function waitSaved(timeout = 6000) {
   assert(Array.isArray(tripleReq.images) && JSON.stringify(tripleReq.images) === JSON.stringify(expectedTriple), 'all three asset images must be submitted byte-exact in order, not only the first: got ' + (tripleReq.images || []).length);
   assert(typeof tripleReq.prompt === 'string' && !tripleReq.prompt.includes('__') && tripleReq.prompt.includes('三个参考图一起参与'), 'video prompt unexpectedly changed: ' + JSON.stringify(tripleReq.prompt));
   assert((await node('video').locator('.c-result-caption').innerText()).includes('全能参考'), 'auto-promoted request should render as 全能参考 result');
+  await page.waitForSelector(`${nodeSel('video')} [data-testid="video-upload-probe"]`, { timeout: 8000 });
+  const probeUi = await node('video').locator('[data-testid="video-upload-probe"]').evaluate((el) => ({ received: el.dataset.received, expected: el.dataset.expected, mounted: el.dataset.mounted, complete: el.dataset.complete, sent: el.dataset.sent, text: el.innerText, requests: el.querySelectorAll('[data-testid^="video-upload-probe-request-"]').length, uploaded: el.querySelectorAll('[data-testid^="video-upload-probe-uploaded-"]').length }));
+  assert(probeUi.received === '3' && probeUi.expected === '3' && probeUi.mounted === '3' && probeUi.complete === 'true' && probeUi.sent === 'true', 'upload probe should prove 3 request images and 3 confirmed mounts: ' + JSON.stringify(probeUi));
+  assert(probeUi.requests === 3 && probeUi.uploaded === 3 && probeUi.text.includes('上游输入框确认挂载 3/3') && probeUi.text.includes('上传后实测 1/1') && probeUi.text.includes('上传后实测 2/2') && probeUi.text.includes('上传后实测 3/3'), 'probe rows should show all received and sequentially mounted images: ' + probeUi.text);
+  await page.click('[data-testid="canvas-fit"]'); await sleep(650);
+  await shot('canvas-27-video-upload-probe-1440.png');
   await node('video').locator('[data-testid="video-mode-reference"]').click(); await sleep(350);
   assert((await node('video').locator('[data-testid="omni-ref-count"]').innerText()).includes('已选 3/10 · 图片 3 · 视频 0') && (await node('video').locator('[data-testid="omni-bound-image"]').innerText()).includes('@Image1…@Image3'), '全能参考 tray should account for all three port images: ' + await node('video').locator('[data-testid="omni-ref-count"]').innerText());
   console.log('PASS: 图片素材3图经一条橙线接视频 → 图生视频识别多图并自动升级为全能参考，/v1/videos 实收 images[3] 逐字节、video_mode=reference；全能参考托盘计数与编号 @Image1…@Image3 一致，不再只收到第一张');

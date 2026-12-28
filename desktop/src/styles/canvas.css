@@ -909,3 +909,33 @@
 .c-ref-linked-note svg { flex: 0 0 auto; margin-top: 1px; color: #ffbe73; }
 .c-ref-linked-note b { color: #ffe0b8; font-weight: 650; }
 .c-ref-linked-note.is-empty { border-style: dashed; border-color: rgba(255, 179, 92, 0.18); background: rgba(255, 179, 92, 0.025); color: #a89d8b; }
+
+/* ---------- v3.0.3 upload probe: request count vs real Muse composer mounted count ---------- */
+.c-upload-probe { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 9px 10px; border-radius: 9px; border: 1px solid rgba(143, 183, 255, 0.24); background: linear-gradient(180deg, rgba(19, 30, 52, 0.82), rgba(9, 15, 28, 0.86)); color: #c8d5ea; font-size: 10px; line-height: 1.5; }
+.c-upload-probe.is-ok { border-color: rgba(61, 220, 151, 0.38); }
+.c-upload-probe.is-error { border-color: rgba(255, 125, 144, 0.48); background: rgba(255, 125, 144, 0.06); }
+.c-upload-probe.is-live { border-color: rgba(255, 190, 92, 0.35); }
+.c-upload-probe-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 10px; color: #9fc4ff; letter-spacing: .01em; }
+.c-upload-probe-head strong { color: #8fe9c6; font-weight: 700; }
+.c-upload-probe-head b { flex: 0 0 auto; padding: 1px 6px; border-radius: 999px; background: rgba(143, 183, 255, 0.12); font-size: 8.5px; color: #b9d4ff; }
+.c-upload-probe.is-ok .c-upload-probe-head b { color: #6fe4b5; background: rgba(61, 220, 151, 0.12); }
+.c-upload-probe.is-error .c-upload-probe-head b { color: #ff9caf; background: rgba(255, 125, 144, 0.12); }
+.c-upload-probe-verdict { font-size: 10.5px; font-weight: 600; line-height: 1.55; color: #e5edff; user-select: text; }
+.c-upload-probe.is-ok .c-upload-probe-verdict { color: #8ff0c6; }
+.c-upload-probe.is-error .c-upload-probe-verdict { color: #ffb1be; }
+.c-upload-probe.is-live .c-upload-probe-verdict { color: #ffda9f; }
+.c-upload-probe-counts { display: flex; flex-wrap: wrap; gap: 4px; }
+.c-upload-probe-counts span { display: inline-flex; align-items: baseline; gap: 4px; padding: 3px 6px; border-radius: 6px; background: rgba(148, 163, 210, 0.08); color: #91a5c5; font-size: 9px; white-space: nowrap; }
+.c-upload-probe-counts b { color: #e9f2ff; font: 650 11px var(--font-mono); }
+.c-upload-probe-section { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.c-upload-probe-label { font-size: 8.5px; font-weight: 600; color: #8196b7; letter-spacing: .015em; }
+.c-upload-probe-row { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; padding: 4px 6px; border-radius: 6px; background: rgba(5, 10, 20, 0.5); border: 1px solid rgba(148, 163, 210, 0.09); color: #b8c7de; font-size: 9px; min-width: 0; user-select: text; }
+.c-upload-probe-row > span { white-space: nowrap; }
+.c-upload-probe-row code { font: 8.5px var(--font-mono); color: #7fa8ca; }
+.c-upload-probe-row em { flex: 1 1 auto; text-align: right; font-style: normal; font-weight: 600; color: #62ddb2; white-space: nowrap; }
+.c-probe-seq { font: 650 8.5px var(--font-mono); color: #8eb8ff; }
+.c-upload-probe-wait { padding: 6px 7px; border-radius: 6px; border: 1px dashed rgba(143, 183, 255, 0.2); color: #8397b5; font-size: 9px; line-height: 1.55; }
+.c-upload-probe-error { color: #ffb1be; font-size: 9.5px; overflow-wrap: anywhere; }
+.c-upload-probe-foot { color: #6d809f; font-size: 8.5px; line-height: 1.5; }
+.fui-DialogContent .c-upload-probe { margin-bottom: 12px; font-size: 11px; }
+.fui-DialogContent .c-upload-probe-row { font-size: 10px; }

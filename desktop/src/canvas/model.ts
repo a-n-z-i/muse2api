@@ -47,6 +47,28 @@ export interface RunInfo {
   progress?: number;
   stageCode?: string;
   stageLabel?: string;
+  /** v3.0.3 real upload probe from backend task.attachment_probe (request counts + engine confirmed mounts). */
+  attachProbe?: AttachmentProbe;
+}
+
+export interface AttachmentProbe {
+  schema?: string;
+  endpoint?: string;
+  model?: string;
+  requested_video_mode?: string;
+  effective_video_mode?: string;
+  received?: number;
+  kinds?: string[];
+  inputs?: Array<{ index: number; kind: string; mime?: string; bytes?: number; sha256_16?: string }>;
+  expected?: number | null;
+  mounted?: number;
+  status?: string;
+  complete?: boolean;
+  sent?: boolean;
+  elapsed_s?: number;
+  error?: string;
+  files?: Array<{ index: number; mime: string; bytes: number; sha256_16: string }>;
+  events?: Array<{ after_file: number; confirmed_mounted: number; needed: number; elapsed_s: number }>;
 }
 
 export interface ImageResult {
@@ -644,6 +666,7 @@ function normalizeRun(run: any): RunInfo {
     progress: typeof run.progress === 'number' ? run.progress : undefined,
     stageCode: typeof run.stageCode === 'string' ? run.stageCode : undefined,
     stageLabel: typeof run.stageLabel === 'string' ? run.stageLabel : undefined,
+    attachProbe: run.attachProbe && typeof run.attachProbe === 'object' && run.attachProbe.schema === 'muse.attach-probe.v1' ? run.attachProbe : undefined,
   };
 }
 

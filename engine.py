@@ -2986,7 +2986,7 @@ class MuseEngine:
         self.page.send("DOM.setFileInputFiles",
                        {"files": paths, "objectId": object_id}, timeout=60)
 
-    def _attach_images(self, image_data: list[str]) -> dict | None:
+    def _attach_images(self, image_data: list[str], on_probe=None) -> dict | None:
         """逐个附加参考素材（图片/视频/音频/文档），并确认全部进入输入框。
 
         返回 {"dir": 临时目录, "hashes": 素材 sha256 集合}；调用方在生成结束后
@@ -3021,9 +3021,29 @@ class MuseEngine:
         upload_dir = tempfile.mkdtemp(prefix="muse2api-refs-", dir=self.cfg.profile_dir)
         hashes = set()
         file_paths = []
+        started = time.monotonic()
+        probe = {"schema": "muse.attach-probe.v1", "expected": 0, "mounted": 0,
+                 "status": "preparing", "complete": False, "sent": False,
+                 "files": [], "events": []}
+
+        def emit_probe(**changes):
+            probe.update(changes)
+            probe["elapsed_s"] = round(time.monotonic() - started, 3)
+            if on_probe:
+                try:
+                    on_probe(copy.deepcopy(probe))
+                except Exception:  # noqa: BLE001 - diagnostics must never break generation
+                    pass
+
+        emit_probe()
         try:
             files, pre_hashes = self._fit_images_to_inline_budget(files, upload_dir)
             hashes.update(pre_hashes)
+            probe["expected"] = len(files)
+            probe["files"] = [
+                {"index": index, "mime": mime, "bytes": len(data),
+                 "sha256_16": hashlib.sha256(data).hexdigest()[:16]}
+                for index, data, mime in files]
             for index, data, mime in files:
                 path = os.path.join(
                     upload_dir, f"reference_{index}{REFERENCE_MIME_EXT.get(mime, '.bin')}")
@@ -3033,14 +3053,16 @@ class MuseEngine:
                 file_paths.append(path)
         except Exception as e:
             shutil.rmtree(upload_dir, ignore_errors=True)
+            emit_probe(status="failed", error=str(e)[:200])
             raise MuseGenerationError("附加参考素材失败，已停止生成") from e
 
+        attached_count = 0
         try:
             # A remove button proves attachment presence, not upstream processing success.
             # Wait for each file to mount before feeding the next one so rapid consecutive
             # DOM.setFileInputFiles calls do not overwrite React's in-flight upload state.
             deadline = time.monotonic() + max(30.0, 15.0 * len(file_paths))
-            attached_count = 0
+            emit_probe(status="uploading", mounted=0)
             for expected, path in enumerate(file_paths, 1):
                 try:
                     self._set_input_files([path])
@@ -3072,16 +3094,26 @@ class MuseEngine:
                             raise MuseGenerationError("附加参考素材失败，已停止生成") from e
                     time.sleep(0.3)
                 else:
+                    emit_probe(status="timeout", mounted=attached_count,
+                               error=f"上传未确认：{attached_count}/{len(file_paths)}")
                     raise MuseGenerationError(
                         f"参考素材上传未确认（{attached_count}/{len(file_paths)}），已停止生成")
+                # Real upstream composer confirmation for this file: number of mounted attachment chips.
+                probe["events"].append({"after_file": expected, "confirmed_mounted": attached_count,
+                                        "needed": expected, "elapsed_s": round(time.monotonic() - started, 3)})
+                emit_probe(status="uploading", mounted=attached_count)
                 if expected < len(file_paths):
                     time.sleep(0.25)
             time.sleep(0.5)
             # Evidence for multi-reference support calls: this is the real composer count after every sequential upload,
             # not just the request-side array length. A send is only attempted when all expected attachments are mounted.
             log.info("参考素材已逐个挂载到 Muse 输入框：%d/%d 个（锁定输入框后一次发送）", attached_count, len(file_paths))
+            emit_probe(status="mounted", mounted=attached_count, complete=True)
             return {"dir": upload_dir, "hashes": hashes}
-        except Exception:
+        except Exception as exc:
+            if probe.get("status") not in ("timeout",):
+                emit_probe(status="rejected" if isinstance(exc, MuseAttachmentRejectedError) else "failed",
+                           mounted=attached_count, error=str(exc)[:240])
             shutil.rmtree(upload_dir, ignore_errors=True)
             raise
 
@@ -3093,24 +3125,35 @@ class MuseEngine:
                  timeout: int = 240, expires: dict | None = None, account_id: str | None = None,
                  on_progress=None, reference_image: str | None = None,
                  reference_images: list[str] | None = None,
-                 stop_event=None) -> dict:
+                 stop_event=None, on_probe=None) -> dict:
         deadline = time.monotonic() + timeout
         self.ensure_page(cookies, expires, account_id=account_id)
         self.reset_thread(for_chat=False)
         self._scroll_bottom()
         refs = list(reference_images or ([] if not reference_image else [reference_image]))
-        upload = self._attach_images(refs) if refs else None
+        probe_snapshot: dict = {}
+
+        def _probe(p):
+            probe_snapshot.clear()
+            probe_snapshot.update(copy.deepcopy(p))
+            if on_probe:
+                on_probe(p)
+
+        upload = self._attach_images(refs, on_probe=_probe) if refs else None
         if not refs:
             self._clear_attachments()
         try:
             return self._generate_attached(prompt, expect, deadline, on_progress,
-                                           stop_event, (upload or {}).get("hashes") or set())
+                                           stop_event, (upload or {}).get("hashes") or set(),
+                                           on_probe=_probe if on_probe and upload else None,
+                                           probe=probe_snapshot)
         finally:
             if upload:
                 shutil.rmtree(upload["dir"], ignore_errors=True)
 
     def _generate_attached(self, prompt: str, expect: str, deadline: float,
-                           on_progress, stop_event, upload_hashes: set) -> dict:
+                           on_progress, stop_event, upload_hashes: set,
+                           on_probe=None, probe: dict | None = None) -> dict:
         atts_before = self.attachments()
         baseline_sources = {a.get(k) for a in atts_before for k in ("src", "vSrc", "iSrc") if a.get(k)}
         base = atts_before[-1] if atts_before else {}
@@ -3120,6 +3163,13 @@ class MuseEngine:
             raise MuseGenerationError("任务准备超时，已停止发送")
         if self._send(prompt) not in ("clicked", "enter-sent"):
             raise MuseGenerationError("提示词发送未确认，已停止生成")
+        if on_probe and probe:
+            sent_probe = copy.deepcopy(probe)
+            sent_probe.update(status="sent", sent=True)
+            try:
+                on_probe(sent_probe)
+            except Exception:  # noqa: BLE001
+                pass
         if on_progress:
             try:
                 on_progress(18)
