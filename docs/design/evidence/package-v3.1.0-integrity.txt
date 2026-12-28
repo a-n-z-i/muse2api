@@ -1,0 +1,43 @@
+Muse2API Studio v3.1.0 package integrity 2026-12-28T07:01:48.979Z
+exe bytes=251267072 mtime=2026-12-28T07:01:48.755Z
+asar dist/index.html bytes=766 sha256_16=0decdd44440de1ac matches_dist=true
+asar dist/assets/index-XXKdNqoX.js bytes=1014971 sha256_16=17e7d70800d64794 matches_dist=true
+asar dist/assets/index-ZOj38C4B.css bytes=121968 sha256_16=7a4bc3793db1b6e0 matches_dist=true
+asar electron/main.cjs bytes=50210 sha256_16=7df166caddffafbb matches_source=true
+asar electron/preload.cjs bytes=3784 sha256_16=30405badf9732214 matches_source=true
+resources/backend/app.py bytes=233330 sha256_16=0e4fc96d958aa82b matches_source=true
+resources/backend/engine.py bytes=181780 sha256_16=1c6e73efd16cc06c matches_source=true
+resources/backend/store.py bytes=37847 sha256_16=ab3723d72cfa6c92 matches_source=true
+resources/backend/config.py bytes=8976 sha256_16=d1bdfc4dfea7f5b7 matches_source=true
+resources/backend/version.json bytes=2679 sha256_16=a51e85caf1ce7ba0 matches_source=true
+backend app marker def _clean_reference_labels=true
+backend app marker 用户原文引用名=true
+backend app marker _VIDEO_IMAGE_AUTHORITY=true
+backend app marker 【参考图外观最高优先级】=true
+backend app marker def video_reference_labels=true
+backend app marker reference_labels: list | None=true
+backend app marker muse.attach-probe.v1=true
+backend engine marker class MuseSentAttachmentMismatch=true
+backend engine marker _ATTACHMENT_STATE_JS=true
+backend engine marker _SENT_USER_ATTACHMENTS_JS=true
+backend engine marker def _attachment_state=true
+backend engine marker def _sent_user_attachments=true
+backend engine marker def _wait_sent_user_attachments=true
+backend engine marker 预览就绪=true
+backend engine marker 发送后的聊天消息只带=true
+backend engine marker sent_verified=true
+backend engine marker previews_ready=true
+backend engine marker confirmed_previews=true
+backend engine marker upload_expected_visual=true
+bundle marker reference_labels=true
+bundle marker video-ref-priority=true
+bundle marker data-previews-ready=true
+bundle marker 发送后消息实带=true
+bundle marker previews_ready=true
+bundle marker confirmed_previews=true
+bundle marker message_attachments=true
+bundle marker incomplete=true
+css marker .c-probe-name=true
+css marker .c-ref-priority=true
+css marker c-upload-probe-row=true
+INTEGRITY PASS

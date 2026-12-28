@@ -854,7 +854,7 @@ export function UploadProbePanel({ probe, testid = 'upload-probe' }: { probe?: A
   const mounted = Number(probe.mounted ?? 0) || 0;
   if (!received && !expected && !files.length) return null;
   const status = String(probe.status || 'queued');
-  const failed = ['failed', 'rejected', 'timeout'].includes(status);
+  const failed = ['failed', 'rejected', 'timeout', 'incomplete'].includes(status);
   const ok = Boolean(probe.sent || probe.complete) && !failed;
   const target = expected || received;
   const tone = failed ? 'is-error' : ok ? 'is-ok' : 'is-live';
@@ -866,10 +866,10 @@ export function UploadProbePanel({ probe, testid = 'upload-probe' }: { probe?: A
             : `请求已受理：${received} 个参考素材，等待浏览器上传确认…`;
   const kindLabel = (kind?: string) => kind === 'image' ? '图片' : kind === 'video' ? '视频' : kind === 'audio' ? '音频' : kind === 'document' ? '文档' : '素材';
   return (
-    <div className={`c-upload-probe ${tone}`} data-testid={testid} data-status={status} data-received={received} data-expected={expected} data-mounted={mounted} data-complete={probe.complete ? 'true' : 'false'} data-sent={probe.sent ? 'true' : 'false'}>
+      <div className={`c-upload-probe ${tone}`} data-testid={testid} data-status={status} data-received={received} data-expected={expected} data-mounted={mounted} data-previews-ready={probe.previews_ready ?? ''} data-complete={probe.complete ? 'true' : 'false'} data-sent={probe.sent ? 'true' : 'false'}>
       <div className="c-upload-probe-head"><span><strong>上传探针</strong> · {probe.effective_video_mode || probe.requested_video_mode || 'auto'}</span><b>{ok ? '证据已确认' : failed ? '异常' : '采样中…'}</b></div>
       <div className="c-upload-probe-verdict" data-testid={`${testid}-verdict`}>{verdict}</div>
-      <div className="c-upload-probe-counts" data-testid={`${testid}-counts`}><span>请求到达后端 <b>{received}</b></span><span>期望引擎挂载 <b>{expected || '…'}</b></span><span>上游已确认 <b>{mounted}</b></span></div>
+      <div className="c-upload-probe-counts" data-testid={`${testid}-counts`}><span>请求到达后端 <b>{received}</b></span><span>期望引擎挂载 <b>{expected || '…'}</b></span><span>上游已确认 <b>{mounted}</b></span>{probe.previews_ready !== undefined ? <span>预览已就绪 <b>{probe.previews_ready}</b></span> : null}{probe.message_attachments !== undefined ? <span>发送后消息实带 <b>{probe.message_attachments}</b></span> : null}</div>
       {inputs.length ? (
         <div className="c-upload-probe-section">
           <div className="c-upload-probe-label">请求体实收（后端解码校验）</div>
@@ -888,7 +888,7 @@ export function UploadProbePanel({ probe, testid = 'upload-probe' }: { probe?: A
             return (
               <div className="c-upload-probe-row" key={`up-${f.index}`} data-testid={`${testid}-uploaded-${f.index}`}>
                 <span className="c-probe-seq">上传 #{i + 1}</span><span>{kindLabel(f.mime?.startsWith('image/') ? 'image' : f.mime?.startsWith('video/') ? 'video' : undefined)}</span><span>{f.mime}</span><span>{formatBytes(Number(f.bytes) || 0)}</span><code>#{f.sha256_16}</code>
-                <em>{ev ? `上传后实测 ${ev.confirmed_mounted}/${ev.needed}` : '等待实测确认'}</em>
+                <em>{ev ? `上传后实测 ${ev.confirmed_mounted}/${ev.needed}${ev.confirmed_previews !== undefined ? ` · 预览 ${ev.confirmed_previews}` : ''}` : '等待实测确认'}</em>
               </div>
             );
           })}

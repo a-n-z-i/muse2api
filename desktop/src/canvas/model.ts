@@ -65,10 +65,16 @@ export interface AttachmentProbe {
   status?: string;
   complete?: boolean;
   sent?: boolean;
+  /** v3.1.0: decoded media previews in composer (must equal mounted before send) and post-send bubble verification. */
+  previews_ready?: number;
+  sent_verified?: boolean;
+  message_attachments?: number;
+  message_images?: number;
+  message_videos?: number;
   elapsed_s?: number;
   error?: string;
   files?: Array<{ index: number; mime: string; bytes: number; sha256_16: string }>;
-  events?: Array<{ after_file: number; confirmed_mounted: number; needed: number; elapsed_s: number }>;
+  events?: Array<{ after_file: number; confirmed_mounted: number; confirmed_previews?: number; needed: number; elapsed_s: number }>;
 }
 
 export interface ImageResult {

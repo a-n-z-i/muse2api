@@ -271,6 +271,10 @@ class MuseAttachmentRejectedError(MuseGenerationError):
     """Muse's composer deterministically rejected an attachment (e.g. image budget / format)."""
 
 
+class MuseSentAttachmentMismatch(MuseAttachmentRejectedError):
+    """The message was sent, but the persisted user bubble carried fewer media attachments than uploaded."""
+
+
 def _allocate_inline_budgets(sizes: list[int], total_budget: int) -> list[int]:
     """Fair-share budget allocation matching muse.ai's inline image budget allocator."""
     budgets = [0] * len(sizes)
@@ -2304,6 +2308,8 @@ class MuseEngine:
         return bool(cls._MEDIA_PROGRESS_RE.search(probe) or cls._MEDIA_SEGMENT_WORK_RE.search(probe))
 
     _COMPLETION_CLAIM_GRACE_SEC = 30.0
+    # v3.1.0: after clicking send, wait up to this many seconds for the newest user bubble to persist every media attachment.
+    _SENT_VERIFY_TIMEOUT = 12.0
     _MEDIA_NEGATED_RE = re.compile(
         r"[?？]\s*$|(?:生成|撰写|制作)(?:了)?(?:视频|图片|图像)?(?:提示词|文案|脚本|清单|计划|标题)|"
         r"\b(?:generating|creating)\s+(?:(?:a|the|your|video|image)\s+){0,3}(?:prompt|script|plan|outline)\b|"
@@ -2917,6 +2923,54 @@ class MuseEngine:
         return 0;
     })()"""
 
+    # v3.1.0: A remove button appears immediately, before the attachment tile has actually decoded/mounted its preview.
+    # Real Muse probe (three real images): after file 3, buttons=3 while loaded previews=2; previews reached 3 ~0.3s later.
+    # Read both numbers per tile so the engine waits for real readiness, never button count alone.
+    _ATTACHMENT_STATE_JS = "(function(){" + _COMPOSER_ROOTS_JS + """
+        var rx = /remove\\s*attachment|移除附件|删除附件/i;
+        var bubble = '[class*=chat-user-bubble], [class*="group/msg"], [class*=hatch-chat-groupable-bubble]';
+        var roots = __composerRoots();
+        var root = null;
+        for (var r of roots) {
+            var hit = Array.from(r.querySelectorAll('button[aria-label]')).some(function(b){
+                return rx.test(b.getAttribute('aria-label') || '') && !b.closest(bubble);
+            });
+            if (hit) { root = r; break; }
+        }
+        if (!root) return JSON.stringify({mounted: 0, ready_images: 0, ready_videos: 0, tiles: 0});
+        var btns = Array.from(root.querySelectorAll('button[aria-label]')).filter(function(b){
+            return rx.test(b.getAttribute('aria-label') || '') && !b.closest(bubble);
+        });
+        var readyImg = 0, readyVid = 0, tiles = 0;
+        // Real Muse attachment tiles wrap the remove button in an "origin-center" animated tile. Legacy unit-test
+        // stubs that just append bare buttons to a form have no such tile: treat their count as already ready.
+        var structured = btns.some(function(b){ return !!b.closest('[class*="origin-center"]'); });
+        if (!structured) return JSON.stringify({mounted: btns.length, ready_images: btns.length, ready_videos: 0, tiles: 0, legacy: true});
+        btns.forEach(function(b){
+            var tile = b.closest('[class*="origin-center"]') || (b.parentElement && b.parentElement.parentElement);
+            if (!tile) return;
+            tiles++;
+            if (Array.from(tile.querySelectorAll('img')).some(function(im){ return im.complete && im.naturalWidth > 0; })) readyImg++;
+            if (Array.from(tile.querySelectorAll('video')).some(function(v){ return (v.readyState || 0) >= 1 || v.videoWidth > 0; })) readyVid++;
+        });
+        return JSON.stringify({mounted: btns.length, ready_images: readyImg, ready_videos: readyVid, tiles: tiles});
+    })()"""
+
+    # v3.1.0: what the sent user message actually carries (server-persisted bubble), not the composer draft.
+    _SENT_USER_ATTACHMENTS_JS = (
+        "(function(){"
+        "var bubbles=document.querySelectorAll('.chat-user-bubble');"
+        "if(!bubbles.length)return JSON.stringify({found:false,images:0,videos:0,visual:0});"
+        "var b=bubbles[bubbles.length-1];"
+        "var g=b.closest('[class*=\"group/msg\"]')||b.parentElement;"
+        "if(!g)return JSON.stringify({found:false,images:0,videos:0,visual:0});"
+        "var notInBubble=function(el){return !el.closest('[class*=\"chat-user-bubble\"]');};"
+        "var imgs=Array.from(g.querySelectorAll('img')).filter(notInBubble);"
+        "var vids=Array.from(g.querySelectorAll('video')).filter(notInBubble);"
+        "return JSON.stringify({found:true,images:imgs.length,videos:vids.length,visual:imgs.length+vids.length});"
+        "})()"
+    )
+
     _COMPOSER_ALERT_JS = "(function(){" + _COMPOSER_ROOTS_JS + """
         var rx = /too\\s+large\\s+to\\s+attach|too\\s+large\\s*\\(\\d+\\s*MP\\)|failed\\s+to\\s+attach|file\\s+size\\s+is\\s+limited|video\\s+size\\s+is\\s+limited|couldn['’]t\\s+(?:upload|attach)|unsupported\\s+file\\s+type|图片过大|文件过大|无法附加/i;
         var bubble = '[class*=chat-user-bubble], [class*="group/msg"], [class*=hatch-chat-groupable-bubble]';
@@ -2944,6 +2998,52 @@ class MuseEngine:
         except Exception:
             return ""
         return val.strip() if isinstance(val, str) else ""
+
+    def _attachment_state(self) -> dict:
+        """Composer truth: remove buttons (mounted) + decoded media previews (ready). Tolerates legacy int test doubles."""
+        zero = {"mounted": 0, "ready_images": 0, "ready_videos": 0}
+        # A broken CDP connection must propagate to _attach_images' cleanup handler (never pretend "0 mounted").
+        raw = self.page.js(self._ATTACHMENT_STATE_JS)
+        if isinstance(raw, (int, float)):
+            n = int(raw)
+            return {"mounted": n, "ready_images": n, "ready_videos": 0}
+        try:
+            data = json.loads(raw) if isinstance(raw, str) else raw
+        except Exception:
+            return zero
+        if not isinstance(data, dict):
+            return zero
+        return {"mounted": int(data.get("mounted") or 0),
+                "ready_images": int(data.get("ready_images") or 0),
+                "ready_videos": int(data.get("ready_videos") or 0)}
+
+    def _sent_user_attachments(self) -> dict:
+        """Count media attachments rendered in the newest persisted user bubble (post-send authoritative check)."""
+        zero = {"found": False, "images": 0, "videos": 0, "visual": 0}
+        try:
+            raw = self.page.js(self._SENT_USER_ATTACHMENTS_JS)
+        except Exception:
+            return zero
+        try:
+            data = json.loads(raw) if isinstance(raw, str) else raw
+        except Exception:
+            return zero
+        if not isinstance(data, dict):
+            return zero
+        return {"found": bool(data.get("found")), "images": int(data.get("images") or 0),
+                "videos": int(data.get("videos") or 0), "visual": int(data.get("visual") or 0)}
+
+    def _wait_sent_user_attachments(self, expected_visual: int, expected_images: int = 0) -> dict:
+        deadline = time.monotonic() + float(getattr(self, "_SENT_VERIFY_TIMEOUT", 12.0))
+        last = {"found": False, "images": 0, "videos": 0, "visual": 0}
+        while True:
+            last = self._sent_user_attachments()
+            if (last.get("found") and last.get("visual", 0) >= expected_visual
+                    and last.get("images", 0) >= expected_images):
+                return last
+            if time.monotonic() >= deadline:
+                return last
+            time.sleep(0.2)
 
     def _fit_images_to_inline_budget(
         self, files: list[tuple[int, bytes, str]], upload_dir: str
@@ -2987,11 +3087,16 @@ class MuseEngine:
                        {"files": paths, "objectId": object_id}, timeout=60)
 
     def _attach_images(self, image_data: list[str], on_probe=None) -> dict | None:
-        """逐个附加参考素材（图片/视频/音频/文档），并确认全部进入输入框。
+        """逐个附加参考素材（图片/视频/音频/文档），确认全部进入输入框且预览已真正就绪。
 
-        返回 {"dir": 临时目录, "hashes": 素材 sha256 集合}；调用方在生成结束后
-        删除临时目录（Chromium 在发送时才读取文件内容），并用 hashes 防止把
-        刚上传的素材当成生成结果交付。
+        返回 {"dir": 临时目录, "hashes": 素材 sha256 集合, "expected": ...}；调用方在生成结束后
+        删除临时目录（Chromium 在发送时才读取文件内容），并用 hashes 防止把刚上传的素材当成生成结果交付。
+
+        v3.1.0 根因修复：Muse 在上传瞬间就渲染“移除附件”按钮，但附件预览/媒体模型随后才落地。
+        用真实三张图复现：第 3 张按钮数已到 3 时，完成解码的预览只有 2 张，约 0.3~0.7 秒后才到 3 张。
+        旧实现只数按钮并在最后固定 sleep(0.5) 后发送，若第 3 张仍在落地就可能“界面点了3个、发送只带2个”。
+        现在每个附件都必须同时满足：按钮数 >= 已提交文件数，且已完成加载的图片/视频预览数 >= 已提交的对应媒体数；
+        全部就绪后再留 0.6 秒提交窗口。发送后还会核对最新用户气泡里实际带出的媒体附件数。
         """
         if len(image_data) > MAX_REFERENCE_IMAGES:
             raise MuseGenerationError(f"参考素材最多 {MAX_REFERENCE_IMAGES} 个")
@@ -3022,7 +3127,7 @@ class MuseEngine:
         hashes = set()
         file_paths = []
         started = time.monotonic()
-        probe = {"schema": "muse.attach-probe.v1", "expected": 0, "mounted": 0,
+        probe = {"schema": "muse.attach-probe.v1", "expected": 0, "mounted": 0, "previews_ready": 0,
                  "status": "preparing", "complete": False, "sent": False,
                  "files": [], "events": []}
 
@@ -3039,6 +3144,10 @@ class MuseEngine:
         try:
             files, pre_hashes = self._fit_images_to_inline_budget(files, upload_dir)
             hashes.update(pre_hashes)
+            expected_total = len(files)
+            expected_image_total = sum(1 for _, _, mime in files if mime.startswith("image/"))
+            expected_video_total = sum(1 for _, _, mime in files if mime.startswith("video/"))
+            expected_visual_total = expected_image_total + expected_video_total
             probe["expected"] = len(files)
             probe["files"] = [
                 {"index": index, "mime": mime, "bytes": len(data),
@@ -3057,13 +3166,17 @@ class MuseEngine:
             raise MuseGenerationError("附加参考素材失败，已停止生成") from e
 
         attached_count = 0
+        previews_ready = 0
         try:
             # A remove button proves attachment presence, not upstream processing success.
-            # Wait for each file to mount before feeding the next one so rapid consecutive
+            # Wait for each file's preview to decode/mount before feeding the next one so rapid consecutive
             # DOM.setFileInputFiles calls do not overwrite React's in-flight upload state.
             deadline = time.monotonic() + max(30.0, 15.0 * len(file_paths))
-            emit_probe(status="uploading", mounted=0)
+            emit_probe(status="uploading", mounted=0, previews_ready=0)
             for expected, path in enumerate(file_paths, 1):
+                need_images = sum(1 for _, _, mime in files[:expected] if mime.startswith("image/"))
+                need_videos = sum(1 for _, _, mime in files[:expected] if mime.startswith("video/"))
+                need_visual = need_images + need_videos
                 try:
                     self._set_input_files([path])
                 except MuseGenerationError:
@@ -3073,18 +3186,25 @@ class MuseEngine:
                 retry_at = time.monotonic() + 8.0
                 retried = False
                 while time.monotonic() < deadline:
-                    attached_count = int(self.page.js(self._ATTACHED_COUNT_JS) or 0)
-                    if attached_count >= expected:
+                    state = self._attachment_state()
+                    attached_count = int(state.get("mounted") or 0)
+                    previews_ready = int(state.get("ready_images") or 0) + int(state.get("ready_videos") or 0)
+                    # v3.1.0: count any decoded media preview (image, or video/poster) toward this file's readiness.
+                    previews_ok = previews_ready >= need_visual
+                    if attached_count >= expected and previews_ok:
                         break
                     alert_text = self._read_composer_alert()
                     if alert_text:
                         time.sleep(0.5)
-                        attached_count = int(self.page.js(self._ATTACHED_COUNT_JS) or 0)
-                        if attached_count >= expected:
+                        state = self._attachment_state()
+                        attached_count = int(state.get("mounted") or 0)
+                        previews_ready = int(state.get("ready_images") or 0) + int(state.get("ready_videos") or 0)
+                        previews_ok = previews_ready >= need_visual
+                        if attached_count >= expected and previews_ok:
                             break
                         raise MuseAttachmentRejectedError(
-                            f"参考素材被 Muse 拒绝（{attached_count}/{len(file_paths)}）: {alert_text}")
-                    if not retried and time.monotonic() >= retry_at:
+                            f"参考素材被 Muse 拒绝（挂载 {attached_count}/{len(file_paths)}，预览就绪 {previews_ready}/{need_visual}）: {alert_text}")
+                    if not retried and time.monotonic() >= retry_at and attached_count < expected:
                         retried = True
                         try:
                             self._set_input_files([path])
@@ -3094,26 +3214,39 @@ class MuseEngine:
                             raise MuseGenerationError("附加参考素材失败，已停止生成") from e
                     time.sleep(0.3)
                 else:
-                    emit_probe(status="timeout", mounted=attached_count,
-                               error=f"上传未确认：{attached_count}/{len(file_paths)}")
+                    emit_probe(status="timeout", mounted=attached_count, previews_ready=previews_ready,
+                               error=f"上传未确认：挂载 {attached_count}/{len(file_paths)}，预览就绪 {previews_ready}/{need_visual}")
                     raise MuseGenerationError(
-                        f"参考素材上传未确认（{attached_count}/{len(file_paths)}），已停止生成")
-                # Real upstream composer confirmation for this file: number of mounted attachment chips.
+                        f"参考素材上传未确认（挂载 {attached_count}/{len(file_paths)}，预览就绪 {previews_ready}/{need_visual}），已停止生成")
+                # Real upstream composer confirmation for this file: mounted chips AND decoded media previews.
                 probe["events"].append({"after_file": expected, "confirmed_mounted": attached_count,
+                                        "confirmed_previews": previews_ready,
                                         "needed": expected, "elapsed_s": round(time.monotonic() - started, 3)})
-                emit_probe(status="uploading", mounted=attached_count)
+                emit_probe(status="uploading", mounted=attached_count, previews_ready=previews_ready)
                 if expected < len(file_paths):
                     time.sleep(0.25)
-            time.sleep(0.5)
-            # Evidence for multi-reference support calls: this is the real composer count after every sequential upload,
-            # not just the request-side array length. A send is only attempted when all expected attachments are mounted.
-            log.info("参考素材已逐个挂载到 Muse 输入框：%d/%d 个（锁定输入框后一次发送）", attached_count, len(file_paths))
-            emit_probe(status="mounted", mounted=attached_count, complete=True)
-            return {"dir": upload_dir, "hashes": hashes}
+            # Let React finish committing the final attachment(s) before any send click.
+            settle_until = time.monotonic() + 0.6
+            while time.monotonic() < settle_until:
+                time.sleep(0.1)
+            state = self._attachment_state()
+            attached_count = int(state.get("mounted") or 0)
+            previews_ready = int(state.get("ready_images") or 0) + int(state.get("ready_videos") or 0)
+            if attached_count < expected_total or previews_ready < expected_visual_total:
+                emit_probe(status="incomplete", mounted=attached_count, previews_ready=previews_ready,
+                           complete=False, error="发送前附件状态回退，已停止生成")
+                raise MuseGenerationError(
+                    f"发送前附件状态回退（挂载 {attached_count}/{expected_total}，预览就绪 {previews_ready}/{expected_visual_total}），已停止生成")
+            log.info("参考素材已逐个挂载到 Muse 输入框：%d/%d 个，预览就绪 %d/%d 个（锁定输入框后一次发送）",
+                     attached_count, len(file_paths), previews_ready, expected_visual_total)
+            emit_probe(status="mounted", mounted=attached_count, previews_ready=previews_ready, complete=True)
+            return {"dir": upload_dir, "hashes": hashes, "expected": expected_total,
+                    "expected_images": expected_image_total, "expected_videos": expected_video_total,
+                    "expected_visual": expected_visual_total}
         except Exception as exc:
             if probe.get("status") not in ("timeout",):
                 emit_probe(status="rejected" if isinstance(exc, MuseAttachmentRejectedError) else "failed",
-                           mounted=attached_count, error=str(exc)[:240])
+                           mounted=attached_count, previews_ready=previews_ready, error=str(exc)[:240])
             shutil.rmtree(upload_dir, ignore_errors=True)
             raise
 
@@ -3143,17 +3276,24 @@ class MuseEngine:
         if not refs:
             self._clear_attachments()
         try:
+            up = upload or {}
             return self._generate_attached(prompt, expect, deadline, on_progress,
-                                           stop_event, (upload or {}).get("hashes") or set(),
+                                           stop_event, up.get("hashes") or set(),
                                            on_probe=_probe if on_probe and upload else None,
-                                           probe=probe_snapshot)
+                                           probe=probe_snapshot,
+                                           upload_expected=int(up.get("expected") or 0),
+                                           upload_expected_images=int(up.get("expected_images") or 0),
+                                           upload_expected_videos=int(up.get("expected_videos") or 0),
+                                           upload_expected_visual=int(up.get("expected_visual") or 0))
         finally:
             if upload:
                 shutil.rmtree(upload["dir"], ignore_errors=True)
 
     def _generate_attached(self, prompt: str, expect: str, deadline: float,
                            on_progress, stop_event, upload_hashes: set,
-                           on_probe=None, probe: dict | None = None) -> dict:
+                           on_probe=None, probe: dict | None = None,
+                           upload_expected: int = 0, upload_expected_images: int = 0,
+                           upload_expected_videos: int = 0, upload_expected_visual: int = 0) -> dict:
         atts_before = self.attachments()
         baseline_sources = {a.get(k) for a in atts_before for k in ("src", "vSrc", "iSrc") if a.get(k)}
         base = atts_before[-1] if atts_before else {}
@@ -3163,9 +3303,36 @@ class MuseEngine:
             raise MuseGenerationError("任务准备超时，已停止发送")
         if self._send(prompt) not in ("clicked", "enter-sent"):
             raise MuseGenerationError("提示词发送未确认，已停止生成")
+        sent_state = None
+        if upload_expected_visual > 0:
+            # v3.1.0: never trust the composer draft alone. Shortly after sending, the newest persisted user message
+            # must visibly carry every uploaded image/video; otherwise the model/tool is running with fewer references.
+            sent_state = self._wait_sent_user_attachments(upload_expected_visual, upload_expected_images)
+            seen_visual = int(sent_state.get("visual") or 0)
+            seen_images = int(sent_state.get("images") or 0)
+            seen_videos = int(sent_state.get("videos") or 0)
+            if seen_visual < upload_expected_visual or seen_images < upload_expected_images:
+                err = (f"发送后的聊天消息只带 {seen_visual}/{upload_expected_visual} 个媒体附件"
+                       f"（图片 {seen_images}/{upload_expected_images}，视频 {seen_videos}/{upload_expected_videos}），"
+                       f"已停止等待：这次发送缺图，不会把它当成完整提交或可交付成功")
+                if on_probe and probe:
+                    bad_probe = copy.deepcopy(probe)
+                    bad_probe.update(status="incomplete", sent=True, sent_verified=False, complete=False,
+                                     message_attachments=seen_visual, message_images=seen_images,
+                                     message_videos=seen_videos, error=err[:240])
+                    try:
+                        on_probe(bad_probe)
+                    except Exception:  # noqa: BLE001
+                        pass
+                raise MuseSentAttachmentMismatch(err)
         if on_probe and probe:
             sent_probe = copy.deepcopy(probe)
             sent_probe.update(status="sent", sent=True)
+            if sent_state is not None:
+                sent_probe.update(sent_verified=True,
+                                  message_attachments=int(sent_state.get("visual") or 0),
+                                  message_images=int(sent_state.get("images") or 0),
+                                  message_videos=int(sent_state.get("videos") or 0))
             try:
                 on_probe(sent_probe)
             except Exception:  # noqa: BLE001

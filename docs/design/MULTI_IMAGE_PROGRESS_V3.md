@@ -158,3 +158,35 @@
 - **打包**：[`evidence/package-v3.0.4-integrity.txt`](evidence/package-v3.0.4-integrity.txt) **INTEGRITY PASS**：exe 251,267,072 B mtime 2026-12-28 14:13:11；asar 内 `index-BSxW3jqP.js` sha256_16 `105cee614d5213d7`、`index-ZOj38C4B.css` `7a4bc3793db1b6e0` 与 dist 逐字节一致；包内 `resources/backend/app.py` 与源码一致（含 `_clean_reference_labels`、`_VIDEO_IMAGE_AUTHORITY`、`video_reference_labels`、`用户原文引用名`）。
 - **打包版真实 exe 冒烟**：[`evidence/packaged-smoke-v17.txt`](evidence/packaged-smoke-v17.txt) exit 0、`packaged renderer errors: none`：打包版自托管后端 `/healthz` ok、六账号/媒体/画布/全能参考/@选择器/安全 IPC 全部续过，退出后后端回收成功。
 - **真实付费验证**：本轮未自动提交新的真实生成任务；下次用更新后的应用重跑同一工作流，先看探针「入站 #1 灭霸.png / #2 小浣熊.png / #3 Gemini_….jpeg」，成片人物应沿用灭霸/粉红小浣熊角色卡外观；若上游仍不服从，请保留任务 ID，以便继续升级约束（例如将参考图作为首帧/图生视频或更换模式）。
+
+
+## v3.1.0 修复：上传 3 张只发出去 2 张 — 发送门禁从「按钮数」升级为「预览就绪 + 发送后消息实带校验」
+
+> 对应反馈：2026-12-28 14:23 真实任务 `task_a51e2e50c22f46b4930b`（14:28 失败）。模型只返回文字称安全检查拦截，用户反馈「上传了 3 个图片实际上只收到 2 个图片」。
+
+### 根因（真实 Muse 输入框逐帧探针）
+
+1. **旧门禁只数「移除附件」按钮**：`_ATTACHED_COUNT_JS` 查 composer 里 `aria-label` 含「移除附件/Remove attachment」的按钮个数。`_attach_images` 每交一个文件后只看这个数字是否达到期望，最后固定 `sleep(0.5)` 就返回去点发送。
+2. **按钮先出现，预览后落地**：用用户本次的真实三张原图（`8b111af6….png` 3,598,702 B、`fd19324c….jpg` 1,399,819 B、`f42736e7f0d794f2` 即 `bridge_ref.jpg` 697,339 B）在真实 `muse.ai/thread/new` 输入框用更新后的引擎 JS 探针实测（只上传、不发送，不耗生成额度；完整回显见 [`evidence/attach-readiness-probe-v3.1.0.txt`](evidence/attach-readiness-probe-v3.1.0.txt)）：
+   - 第 1 张：`15ms mounted=1 ready_images=0` → `152ms mounted=1 ready_images=0` → `288ms mounted=1 ready_images=1`；
+   - 第 2 张：`81ms mounted=2 ready_images=1` → `212ms mounted=2 ready_images=1` → `333ms mounted=2 ready_images=2`；
+   - 第 3 张：`6ms mounted=3 ready_images=2` → `150ms mounted=3 ready_images=3`；
+   - 最终 `{"mounted":3,"ready_images":3,"ready_videos":0,"tiles":3}`。
+   即第 3 个「移除附件」按钮已经出现时，真正完成解码加载的预览仍只有 2 个；第 3 个约 0.13–0.33 秒后才就绪。旧探针在这个瞬间就会记 `mounted=3` 并报「已挂载 3/3」。真实任务 `task_a51e2e50c22f46b4930b` 的事件 `0.093s→1/1、0.672s→2/2、1.875s→3/3` 正是按钮数；最后仅固定等 0.5s 就发送，慢一点或浏览器卡顿时会把「按钮已点 3 个、实际只带 2 个媒体」的消息发出去。
+3. **旧探针在点发送瞬间就写 `sent=true`**，没有核对发送后用户消息气泡里到底有几个附件。因此即使少图，也会显示绿色「上游输入框确认挂载 3/3，提示词已发送」并进入等待生成；从回看线程最终显示 3 个缩略图无法反推点击发送那一刻已经 3 个都就绪。
+4. **与 v3.0.4 的外观规则无关**：文字已改为不冲突的「@Image1 原创成年男性角色…@Image2 原创角色…」，但上游模型仍在提交阶段只拿到不足的媒体（或安全拦截）；本次修的是本机发送链路的就绪竞态与可核验性，不把上游安全检查说成已解决。
+
+### v3.1.0 修复
+
+- **逐附件双条件就绪**（[`engine.py`](../../engine.py)）：新增 `_ATTACHMENT_STATE_JS`，逐个附件 tile（`origin-center` 包裹层）同时统计 `mounted`（移除附件按钮数）、`ready_images`（`img.complete && naturalWidth>0` 的图片预览数）、`ready_videos`（`readyState>=1 || videoWidth>0`）。每交第 k 个文件必须同时满足 `mounted>=k` 且 `ready_images>=已提交图片数`、`ready_videos>=已提交视频数` 才进入下一个；全部完成后再留 0.6s 提交窗口并复查不回退。只加载完 2/3 预览时继续等，不会再把「3 个按钮、2 个实体」当成可发送。兼容旧单测纯数字桩（无 `origin-center` tile 的裸按钮视作已就绪），真实 Muse DOM 走严格模式。CDP 断开等异常不再被吞，临时目录照常清理。
+- **探针新增第二组真相**：`attachment_probe.previews_ready` 为已解码预览总数；每个 `events[i]` 新增 `confirmed_previews`；`events` 仍保留 `confirmed_mounted`。上传异常信息改为「挂载 N/M，预览就绪 R/V」。视频节点/任务中心面板新增「预览已就绪 N」徽标，逐张行显示「上传后实测 N/N · 预览 K」。
+- **发送后核对已持久化用户气泡**（比 composer 更权威）：新增 `_SENT_USER_ATTACHMENTS_JS` 找到最新 `.chat-user-bubble` 所在的 `.group/msg` 消息组，统计气泡外实际渲染的 `img`/`video` 媒体附件数；`_wait_sent_user_attachments` 点击发送后最多等 12s，直到消息实带媒体数 ≥ 已上传视觉素材总数、图片数 ≥ 期望图片数。成功写 `status:"sent", sent:true, sent_verified:true, message_attachments:N, message_images:N, message_videos:N`；若仍少图，立即把探针标为 `status:"incomplete", sent_verified:false, complete:false, message_attachments` 并抛出 `MuseSentAttachmentMismatch`（不换号重试、不让缺图消息进入长时间等待、绝不记成 3/3 已发送）。前端把 `incomplete` 按红色异常显示，并新增「发送后消息实带 N」徽标。
+- **适用范围**：图片、视频、混合参考素材都经过上传门禁；线上图片任务发送后也执行气泡校验；纯文字/无视觉附件的旧内部测试调用保持原 `sent` 行为。
+
+### v3.1.0 验证与交付
+
+- **新增离线回归** [`tests/test_attachment_readiness.py`](../../tests/test_attachment_readiness.py) exit 0：模拟 mounted 先增而 preview 落后两轮，必须等到预览 `1→2→3` 全部就绪才返回，事件 `confirmed_previews=[1,2,3]`、`previews_ready=3`；预览永远卡在 1/3 时不返回、不发送、清理临时目录并报「预览就绪 1/3」；发送后气泡只有 2/3 时抛 `MuseSentAttachmentMismatch`、探针 `incomplete/sent_verified=false/message_attachments=2`，不进入媒体等待；气泡实带 3/3 时 `sent_verified=true/message_attachments=3` 并正常进入等待；无 upload 期望的旧调用保持原样。
+- **既有引擎回归**：`test_attachment_probe.py`、`test_reference_media.py`、`test_reference_media_hardening.py`（真实 Chromium 上传、CDP 异常清理、断连重试）、`test_media_selection.py`（真实 Chromium 多图上传）、`test_full_image_viewer.py`、`test_image_inline_budget.py`、`test_video_reference_authority.py`、`test_video_omni_references.py`、`test_video_mixed_references.py`、`test_reference_limits.py`、`test_image_multi_reference.py` 全部 exit 0；`py_compile engine.py app.py` exit 0。
+- **真实 Muse 探针**：见上文与 [`evidence/attach-readiness-probe-v3.1.0.txt`](evidence/attach-readiness-probe-v3.1.0.txt)，新 `_ATTACHMENT_STATE_JS` 在真实 `muse.ai/thread/new` 三张原图上输出 `mounted=3, ready_images=2` → `mounted=3, ready_images=3`，证明新等待条件确实能挡住「按钮3/预览2」的半就绪窗口。
+- **前端/打包**：`npm run typecheck` exit 0；`npm run build` exit 0（`index-XXKdNqoX.js` 1,014,971 B、`index-ZOj38C4B.css` 121,968 B）。Electron E2E v20 [`evidence/canvas-e2e-v20.txt`](evidence/canvas-e2e-v20.txt) exit 0、`renderer errors: none`、`CANVAS E2E PASS`。重新打包 `dist:dir` exit 0，[`evidence/package-v3.1.0-integrity.txt`](evidence/package-v3.1.0-integrity.txt) **INTEGRITY PASS**：asar JS sha256_16 `17e7d70800d64794`、CSS `7a4bc3793db1b6e0` 与 dist 一致，包内 `resources/backend/engine.py` 与源码一致并含 `MuseSentAttachmentMismatch`/`_ATTACHMENT_STATE_JS`/`_SENT_USER_ATTACHMENTS_JS`/`sent_verified`/`previews_ready` 等标记；[`evidence/packaged-smoke-v18.txt`](evidence/packaged-smoke-v18.txt) exit 0、`packaged renderer errors: none`、后端退出回收成功。
+- **真实付费验证**：本轮没有自动重跑真实视频生成；请用已重启的新版本重跑同一工作流。上传探针应显示 `mounted=3 / 预览已就绪=3 / 发送后消息实带=3 / sent_verified=true`；若仍出现 `incomplete`，探针会直接告诉你是挂载少、预览少还是发送后气泡少，可把任务 ID 与探针截图/数据发我继续定位。

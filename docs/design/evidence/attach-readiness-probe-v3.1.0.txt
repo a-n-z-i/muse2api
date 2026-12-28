@@ -1,0 +1,4 @@
+﻿FILE 1 READY after 288 ms {"mounted":1,"ready_images":1,"ready_videos":0,"tiles":1} history 15ms:{"mounted":1,"ready_images":0,"ready_videos":0,"tiles":1} | 152ms:{"mounted":1,"ready_images":0,"ready_videos":0,"tiles":1} | 288ms:{"mounted":1,"ready_images":1,"ready_videos":0,"tiles":1}
+FILE 2 READY after 333 ms {"mounted":2,"ready_images":2,"ready_videos":0,"tiles":2} history 81ms:{"mounted":2,"ready_images":1,"ready_videos":0,"tiles":2} | 212ms:{"mounted":2,"ready_images":1,"ready_videos":0,"tiles":2} | 333ms:{"mounted":2,"ready_images":2,"ready_videos":0,"tiles":2}
+FILE 3 READY after 150 ms {"mounted":3,"ready_images":3,"ready_videos":0,"tiles":3} history 6ms:{"mounted":3,"ready_images":2,"ready_videos":0,"tiles":3} | 150ms:{"mounted":3,"ready_images":3,"ready_videos":0,"tiles":3}
+FINAL {"mounted":3,"ready_images":3,"ready_videos":0,"tiles":3}
